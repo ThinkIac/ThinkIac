@@ -118,6 +118,25 @@ npm ci --legacy-peer-deps
 npm start
 ```
 
+### Android com Termux
+
+Use o Node.js do Termux e instale as ferramentas de compilação nativa com
+`pkg install clang make python`. Se o GYP falhar com
+`Undefined variable android_ndk_path`, indique o caminho absoluto de um NDK
+compatível com o ambiente antes de instalar e iniciar o perfil:
+
+```sh
+export GYP_DEFINES="android_ndk_path=/caminho/para/android-ndk"
+npm ci --legacy-peer-deps
+npm run start:runtime
+```
+
+Quando o Agent estiver instalado, o Runtime cria `packages/agent/agent.config.json`
+na geração do perfil se o arquivo ainda estiver ausente. Abra
+`http://127.0.0.1:5040/` para entrar no Shell do perfil padrão.
+
+### Composição do perfil padrão
+
 O perfil padrão reproduz a composição publicada de `/code/think`: 25 pacotes de
 capacidade, 24 aplicações, o runtime aninhado do Shell e as bibliotecas Scriba e
 Inflect. Seu código não está incorporado neste repositório.
