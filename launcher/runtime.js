@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import 'dotenv/config';
 import { bootstrap, dispatchEvent as $ } from 'logos';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -50,7 +51,7 @@ const main = async () => {
         externalModules: [],
         port: Number(process.env.PORT) || 5040,
         host: process.env.HOST || '127.0.0.1',
-        http: { public: 'public' },              // static files next to packages/
+        http: { public: fileURLToPath(new URL('./public/', import.meta.url)) },
         cors: corsOptions(process.env.THINKIAC_CORS_ORIGINS),
         // Porta do transporte MCP. Fixa em 3333 no logos, o que impede duas
         // instâncias na mesma máquina: a segunda morre com EADDRINUSE, e o
