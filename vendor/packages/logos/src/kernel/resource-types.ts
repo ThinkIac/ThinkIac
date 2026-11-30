@@ -75,6 +75,8 @@ function equalTypes(left: any, right: any): boolean {
  * Keep synchronous handlers synchronous; await only thenables for output checks.
  */
 export function typedResource(container: Container, resource: any) {
+  // Legacy registrations use their capability's own parser and handler contract.
+  if (resource.declaration.legacy && !resource.file.endsWith('.type')) return resource;
   const metadataContract = container.state('runtime:metadata-contracts').has(resource.declaration.type);
   if (metadataContract || resource.file.endsWith('.type')) resource = metadataResource(container, resource);
   const contract = container.state('runtime:resource-contracts').get(resource.declaration.type) as ResourceContract | undefined;

@@ -24,10 +24,11 @@ const handler = (r: any) => r.container.state('entrypoint:workspace:providers/de
 describe('LógosType contracts', () => {
   it('preserves advisory JSDoc on legacy JavaScript resources', () => {
     const container = new Container();
+    container.state('runtime:metadata-contracts').set('tool', {});
     const handler = (value: object) => value;
     const resource = {
       file: '/legacy/index.js', handler,
-      declaration: { type: 'tool', tags: { params: ['{}', '{object} value'] } },
+      declaration: { type: 'tool', legacy: true, tags: { param: ['{Object} provider', '{string} provider.name'] } },
     };
     expect(typedResource(container, resource)).toBe(resource);
   });
