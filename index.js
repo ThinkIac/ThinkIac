@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { installProfile } from './launcher/profile.mjs';
 
 const base = path.dirname(fileURLToPath(import.meta.url));
@@ -13,9 +15,25 @@ try {
   if (!args.includes('--install-only')) {
     const state = path.join(installed.home, installed.profile.name, 'state');
     const supervisor = args.indexOf('--supervisor');
-    const entry = supervisor >= 0
-      ? ['node_modules/logos/dist/src/cli/index.js', 'supervisor', args[supervisor + 1] || 'start', ...(args[supervisor + 1] === 'run' ? [] : ['Agent'])]
-      : ['--import', 'dotenv/config', 'index.js'];
+    const mode = supervisor >= 0 ? args[supervisor + 1] || 'start' : null;
+    const supervised = mode === 'run-if-available'
+      ? Boolean(installed.profile.dependencies['@logos/supervisor'])
+      : mode !== null;
+    let entry = ['--import', 'dotenv/config', 'index.js'];
+    if (supervised) {
+      const supervisorCommand = mode === 'run-if-available' ? 'run' : mode;
+      const supervisorRoot = path.dirname(state);
+      const configFile = path.join(supervisorRoot, 'logos.supervisor.json');
+      const config = JSON.parse(await readFile(path.join(installed.directory, 'logos.supervisor.json'), 'utf8'));
+      config.services.Agent.cwd = installed.directory;
+      if (mode === 'run-if-available') delete config.services.Agent.env;
+      const temporaryFile = configFile + '.' + randomUUID();
+      await writeFile(temporaryFile, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+      await rename(temporaryFile, configFile);
+      const modulePath = installed.profile.paths?.['@logos/supervisor'] || 'packages/@logos/supervisor';
+      entry = [path.join(installed.directory, modulePath, 'cli.cjs'), supervisorCommand,
+        ...(supervisorCommand === 'run' ? [] : ['Agent']), '--root', supervisorRoot];
+    }
     const child = spawn(process.execPath, entry, {
       cwd: installed.directory, stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       env: { ...process.env, LOGOS_DATA_DIR: process.env.LOGOS_DATA_DIR || state, DOTENV_CONFIG_PATH: process.env.DOTENV_CONFIG_PATH || path.join(base, '.env') },

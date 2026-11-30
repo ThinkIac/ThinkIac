@@ -22,8 +22,10 @@ try {
     for (const key of ['LOGOS_DATA_DIR', 'INITIAL_AUTH_USER', 'INITIAL_AUTH_EMAIL', 'INITIAL_AUTH_PASSWORD', 'INITIAL_AUTH_NAME']) {
       delete process.env[key];
     }
-    process.argv = [process.execPath, path.join(base, 'index.js'), '--profile', profileFile,
-      ...(options.installOnly ? ['--install-only'] : [])];
+    const launchArgs = ['--profile', profileFile];
+    if (options.installOnly) launchArgs.push('--install-only');
+    else if (process.platform === 'linux') launchArgs.push('--supervisor', 'run-if-available');
+    process.argv = [process.execPath, path.join(base, 'index.js'), ...launchArgs];
     await import('../index.js');
   }
 } catch (error) {
