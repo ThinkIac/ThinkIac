@@ -2,25 +2,33 @@
 //
 // Teste de contrato da Fase 1 do Lógos (issue #81): o envelope que Tasks,
 // Calendar e Flows já implementam duplicado nos três pacotes, agora definido
-// uma só vez no kernel — com o catálogo selado, a emissão dupla, o `$` em
-// deny por padrão, o anti-loop e o dedupe por idempotencyKey.
+// uma só vez no kernel — com o catálogo dinâmico do perfil, a emissão dupla,
+// o `$` em deny por padrão, o anti-loop e o dedupe por idempotencyKey.
+//
+// O kernel não define eventos de domínio: os 8 eventos abaixo são a
+// *declaração dos pacotes*, registrada aqui via API pública
+// (`registerDomainEvents`), como um pacote faria no manifesto ou no
+// adaptador. Sem pacote instalado, o catálogo começa vazio.
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { AccessController } from '../src/kernel/access-controller';
 import { runAsPackage } from '../src/kernel/authority-context';
 import { EventBus } from '../src/kernel/bus';
 import { eventReachAllowed } from '../src/kernel/event-call-policy';
 import { Container } from '../src/kernel/container';
 import {
-  CANONICAL_EVENT_CATALOG,
   EVENT_ENVELOPE_VERSION,
+  EventCatalog,
   EventDedupe,
   buildCanonicalEvent,
+  buildEventCatalogFromContracts,
   buildExecutionFailedEvent,
   canonicalNameForLegacy,
+  createEventCatalog,
   diffChangedFields,
   eventAction,
   fingerprint,
+  getEventCatalog,
   idempotencyKeyFor,
   isCanonicalEnvelope,
   isCanonicalEventName,
@@ -29,6 +37,9 @@ import {
   newCorrelationId,
   newEventId,
   normalizeActor,
+  registerDomainEvents,
+  resetEventCatalog,
+  sealEventCatalog,
   shouldDeliverToFlow,
   validateCanonicalEvent,
   validateManifestEvents,
@@ -46,9 +57,55 @@ const task = {
   projectId: 'proj_1',
 };
 
-describe('catálogo canônico selado', () => {
-  it('tem os 8 eventos da especificação, nesta ordem', () => {
-    expect(CANONICAL_EVENT_CATALOG.map(entry => entry.name)).toEqual([
+/**
+ * As declarações dos 8 eventos, como os pacotes as declaram (mesmos nomes,
+ * mesmos campos obrigatórios e mesmos legados da Fase 1 — só mudou o dono:
+ * antes, o kernel; agora, os pacotes). O teste registra via API pública.
+ */
+const THREE_PACKAGE_ENTRIES = {
+  tasks: [
+    { name: 'tasks:task.created', entity: 'task', action: 'created', legacy: 'tasks:created', data: ['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId'], optionalData: ['priority', 'calendarEventId', 'originFlowId'], description: 'Tarefa criada' },
+    { name: 'tasks:task.updated', entity: 'task', action: 'updated', legacy: 'tasks:updated', data: ['taskId', 'changedFields', 'previous', 'current'], description: 'Campo do modelo compartilhado da tarefa mudou' },
+    { name: 'tasks:task.completed', entity: 'task', action: 'completed', legacy: 'tasks:completed', data: ['taskId', 'title', 'completedAt', 'completedBy'], description: 'Tarefa concluída' },
+    { name: 'tasks:task.deleted', entity: 'task', action: 'deleted', legacy: 'tasks:deleted', data: ['taskId', 'title'], description: 'Tarefa removida' },
+  ],
+  calendar: [
+    { name: 'calendar:event.created', entity: 'event', action: 'created', legacy: 'calendar:created', data: ['eventId', 'title', 'startsAt', 'endsAt', 'attendeeIds'], optionalData: ['sourceTaskId'], description: 'Evento criado' },
+    { name: 'calendar:event.updated', entity: 'event', action: 'updated', legacy: 'calendar:updated', data: ['eventId', 'changedFields', 'previous', 'current'], description: 'Horário, título ou participantes mudaram' },
+    { name: 'calendar:event.deleted', entity: 'event', action: 'deleted', legacy: 'calendar:deleted', data: ['eventId', 'title'], description: 'Evento removido' },
+  ],
+  flows: [
+    { name: 'flows:execution.failed', entity: 'execution', action: 'failed', legacy: null, data: ['flowId', 'executionId', 'error', 'correlationId'], description: 'Flow esgotou os retries', idempotencyTemplate: '{package}:{data.flowId}:{action}:{data.executionId}' },
+  ],
+};
+
+/** Instala os 3 pacotes no catálogo (o perfil completo da especificação). */
+function installThreePackages(catalog: EventCatalog = getEventCatalog()): EventCatalog {
+  registerDomainEvents('tasks', [...THREE_PACKAGE_ENTRIES.tasks], catalog);
+  registerDomainEvents('calendar', [...THREE_PACKAGE_ENTRIES.calendar], catalog);
+  registerDomainEvents('flows', [...THREE_PACKAGE_ENTRIES.flows], catalog);
+  return catalog;
+}
+
+// Cada teste parte do perfil completo (os 3 pacotes instalados), salvo os
+// que constroem o próprio catálogo para provar o comportamento por perfil.
+beforeEach(() => {
+  resetEventCatalog();
+  installThreePackages();
+});
+
+describe('catálogo dinâmico do perfil', () => {
+  it('começa vazio: sem pacote instalado, nenhum evento existe', () => {
+    const empty = createEventCatalog();
+    expect(empty.size).toBe(0);
+    expect(empty.entryFor('tasks:task.created')).toBeNull();
+    expect(isCanonicalEventName('tasks:task.created', empty)).toBe(false);
+    expect(() => buildCanonicalEvent({ name: 'tasks:task.created', entityId: 'x', data: {} }, empty))
+      .toThrow(/nenhum pacote instalado o declara/);
+  });
+
+  it('registrar os 3 pacotes monta os 8 eventos, nesta ordem', () => {
+    expect(getEventCatalog().entries().map(entry => entry.name)).toEqual([
       'tasks:task.created', 'tasks:task.updated', 'tasks:task.completed', 'tasks:task.deleted',
       'calendar:event.created', 'calendar:event.updated', 'calendar:event.deleted',
       'flows:execution.failed',
@@ -57,7 +114,7 @@ describe('catálogo canônico selado', () => {
   });
 
   it('deriva pacote/entidade/ação do nome e aponta o legado', () => {
-    for (const entry of CANONICAL_EVENT_CATALOG) {
+    for (const entry of getEventCatalog().entries()) {
       expect(entry.name).toBe(`${entry.package}:${entry.entity}.${entry.action}`);
       expect(entry.data.length).toBeGreaterThan(0);
     }
@@ -76,6 +133,52 @@ describe('catálogo canônico selado', () => {
     expect(isCanonicalEventName('tasks:created')).toBe(false);
     expect(isCanonicalEventName('tasks:task.archived')).toBe(false);
     expect(eventAction('calendar:event.updated')).toBe('updated');
+  });
+
+  it('perfil sem Calendar não tem calendar:event.* — assinar é evento desconhecido', () => {
+    const withoutCalendar = createEventCatalog();
+    registerDomainEvents('tasks', [...THREE_PACKAGE_ENTRIES.tasks], withoutCalendar);
+    registerDomainEvents('flows', [...THREE_PACKAGE_ENTRIES.flows], withoutCalendar);
+    expect(withoutCalendar.entryFor('calendar:event.created')).toBeNull();
+    expect(() => buildCanonicalEvent({ name: 'calendar:event.created', entityId: 'e', data: {} }, withoutCalendar))
+      .toThrow(/nenhum pacote instalado o declara/);
+    const flows = normalizePackageContract({
+      name: 'flows', version: '1.0.0',
+      runtime: {
+        contractVersion: 1, mode: 'observe',
+        provides: { events: ['flows:execution.failed'], eventSchemas: {} },
+        permissions: { events: { subscribe: ['calendar:event.created'] } },
+      },
+    }).contract;
+    expect(validateManifestEvents(flows, withoutCalendar).errors).toEqual(
+      expect.arrayContaining([expect.stringContaining('calendar:event.created')]));
+  });
+
+  it('pacote novo registra eventos sem mudar o kernel', () => {
+    const catalog = createEventCatalog();
+    registerDomainEvents('memory', [
+      { name: 'memory:memory.created', entity: 'memory', action: 'created', legacy: null, data: ['memoryId', 'content'], description: 'Memória criada' },
+    ], catalog);
+    const event = buildCanonicalEvent({ name: 'memory:memory.created', entityId: 'm1', data: { memoryId: 'm1', content: 'x' } }, catalog);
+    expect(event.source).toEqual({ package: 'memory', entityId: 'm1' });
+    expect(validateCanonicalEvent(event, catalog)).toEqual({ ok: true, errors: [] });
+  });
+
+  it('registro conflitante lança, idêntico é no-op, após o selo registrar lança', () => {
+    const catalog = createEventCatalog();
+    registerDomainEvents('tasks', [...THREE_PACKAGE_ENTRIES.tasks], catalog);
+    expect(() => registerDomainEvents('tasks', [
+      { name: 'tasks:task.created', entity: 'task', action: 'created', legacy: null, data: ['other'], description: '' },
+    ], catalog)).toThrow(/outra definição/);
+    expect(() => registerDomainEvents('tasks', [THREE_PACKAGE_ENTRIES.tasks[0]], catalog)).not.toThrow();
+    expect(() => registerDomainEvents('calendar', [
+      { name: 'tasks:task.created', entity: 'task', action: 'created', legacy: 'tasks:created', data: ['taskId'], description: '' },
+    ], catalog)).toThrow(/não bate com o pacote/);
+    sealEventCatalog(catalog);
+    expect(catalog.sealed).toBe(true);
+    expect(() => registerDomainEvents('memory', [
+      { name: 'memory:memory.created', entity: 'memory', action: 'created', legacy: null, data: ['memoryId'], description: '' },
+    ], catalog)).toThrow(/selado/);
   });
 });
 
@@ -111,7 +214,7 @@ describe('buildCanonicalEvent', () => {
 
   it('rejeita nome fora do catálogo, entityId e campos obrigatórios', () => {
     expect(() => buildCanonicalEvent({ name: 'tasks:task.archived', entityId: 'x', data: {} }))
-      .toThrow(/não está no catálogo selado/);
+      .toThrow(/nenhum pacote instalado o declara/);
     expect(() => buildCanonicalEvent({ name: 'tasks:task.created', entityId: '', data: { ...task } }))
       .toThrow(/entityId é obrigatório/);
     expect(() => buildCanonicalEvent({ name: 'tasks:task.created', entityId: 'task_123', data: { taskId: 'task_123' } }))
@@ -211,7 +314,7 @@ describe('validateCanonicalEvent', () => {
   it('rejeita nome fora do catálogo, versão, occurredAt sem fuso e chave errada', () => {
     const base = buildCanonicalEvent({ name: 'tasks:task.created', entityId: 'task_123', data: { ...task } });
     expect(validateCanonicalEvent({ ...base, name: 'tasks:task.archived' }).errors).toEqual(
-      expect.arrayContaining([expect.stringContaining('não está no catálogo selado')]));
+      expect.arrayContaining([expect.stringContaining('não está no catálogo de eventos do perfil')]));
     expect(validateCanonicalEvent({ ...base, version: 2 }).errors).toEqual(
       expect.arrayContaining([expect.stringContaining('version precisa ser 1')]));
     expect(validateCanonicalEvent({ ...base, occurredAt: '2026-12-05T18:00:00' }).errors).toEqual(
@@ -303,7 +406,7 @@ describe('validateManifestEvents', () => {
     }).contract;
   }
 
-  it('aceita emits próprios e subscribes a canônicos do catálogo', () => {
+  it('aceita emits próprios e subscribes a eventos de pacotes instalados', () => {
     const tasks = manifest('tasks', {
       provides: { events: ['tasks:task.created', 'tasks:task.updated', 'tasks:task.completed', 'tasks:task.deleted'] },
       permissions: { events: { publish: ['tasks:task.created'], subscribe: ['calendar:event.created'] } },
@@ -311,13 +414,21 @@ describe('validateManifestEvents', () => {
     expect(validateManifestEvents(tasks)).toEqual({ ok: true, errors: [] });
   });
 
-  it('rejeita nome canônico fora do catálogo e emits de outro pacote', () => {
-    const unknown = manifest('tasks', { provides: { events: ['tasks:task.archived'] } });
+  it('declarar evento novo no próprio namespace é válido, não erro', () => {
+    const memory = manifest('memory', { provides: { events: ['memory:memory.created'] } });
+    expect(validateManifestEvents(memory)).toEqual({ ok: true, errors: [] });
+  });
+
+  it('rejeita subscrição a evento sem emissor, emits de outro pacote e namespace logos:', () => {
+    const unknown = manifest('tasks', { permissions: { events: { subscribe: ['tasks:task.archived'] } } });
     expect(validateManifestEvents(unknown).errors).toEqual(
       expect.arrayContaining([expect.stringContaining('tasks:task.archived')]));
     const foreign = manifest('calendar', { provides: { events: ['tasks:task.created'] } });
     expect(validateManifestEvents(foreign).errors).toEqual(
       expect.arrayContaining([expect.stringContaining('não pode emitir')]));
+    const reserved = manifest('tasks', { provides: { events: ['logos:runtime.started'] } });
+    expect(validateManifestEvents(reserved).errors).toEqual(
+      expect.arrayContaining([expect.stringContaining('reservado ao kernel')]));
   });
 
   it('não valida nomes legados nem chamadas com ::', () => {
@@ -334,17 +445,87 @@ describe('validateManifestEvents', () => {
       const container = new Container({ workspace: ws.root });
       const bad = {
         name: 'bad-pkg', version: '1.0.0',
-        runtime: { contractVersion: 1, mode: 'observe', provides: { events: ['tasks:task.archived'] } },
+        runtime: { contractVersion: 1, mode: 'observe', provides: { events: ['calendar:event.created'] } },
       };
-      await expect(validatePackageContract(container, bad)).rejects.toThrow(/fora do catálogo selado/);
+      await expect(validatePackageContract(container, bad)).rejects.toThrow(/não pode emitir/);
       const good = {
         name: 'tasks', version: '1.0.0',
-        runtime: { contractVersion: 1, mode: 'observe', provides: { events: ['tasks:task.created'] } },
+        runtime: {
+          contractVersion: 1, mode: 'observe',
+          provides: {
+            events: ['tasks:task.created'],
+            eventSchemas: {
+              'tasks:task.created': {
+                schemaVersion: 1, semantic: 'signal', dataClassification: 'internal',
+                payloadSchema: { type: 'object', required: ['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId'], properties: { priority: {}, calendarEventId: {}, originFlowId: {} } },
+              },
+            },
+          },
+        },
       };
       await expect(validatePackageContract(container, good)).resolves.toMatchObject({ contract: expect.anything() });
     } finally {
       ws.cleanup();
     }
+  });
+});
+
+describe('catálogo montado a partir dos manifestos (buildEventCatalogFromContracts)', () => {
+  function schema(required: string[], optional: string[] = []) {
+    return {
+      schemaVersion: 1, semantic: 'signal', dataClassification: 'internal',
+      payloadSchema: {
+        type: 'object',
+        required,
+        properties: Object.fromEntries([...required, ...optional].map(field => [field, {}])),
+      },
+    };
+  }
+
+  function contractFor(name: string, events: string[], schemas: Record<string, any> = {}) {
+    return normalizePackageContract({
+      name, version: '1.0.0',
+      runtime: {
+        contractVersion: 1, mode: 'observe',
+        provides: { events, eventSchemas: schemas },
+        permissions: { events: { publish: [], subscribe: [], transform: [], veto: [], request: [] } },
+      },
+    }).contract;
+  }
+
+  it('monta e sela o catálogo com os eventos dos manifestos, com data e opcionais do schema', () => {
+    const tasks = contractFor('tasks', ['tasks:task.created', 'tasks:task.updated'], {
+      'tasks:task.created': schema(['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId'], ['priority']),
+      'tasks:task.updated': schema(['taskId', 'changedFields', 'previous', 'current']),
+    });
+    const flows = contractFor('flows', ['flows:execution.failed'], {
+      'flows:execution.failed': schema(['flowId', 'executionId', 'error', 'correlationId']),
+    });
+    const catalog = buildEventCatalogFromContracts([tasks, flows]);
+    expect(catalog.sealed).toBe(true);
+    expect(catalog.entries().map(entry => entry.name)).toEqual([
+      'tasks:task.created', 'tasks:task.updated', 'flows:execution.failed',
+    ]);
+    expect(catalog.entryFor('tasks:task.created')?.data).toEqual(
+      ['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId']);
+    expect(catalog.entryFor('tasks:task.created')?.optionalData).toEqual(['priority']);
+    expect(catalog.entryFor('tasks:task.created')?.legacy).toBe('tasks:created');
+    // Evento por execução: a chave inclui o executionId (regra genérica).
+    expect(catalog.entryFor('flows:execution.failed')?.idempotencyTemplate).toBe(
+      '{package}:{data.flowId}:{action}:{data.executionId}');
+    const failed = buildExecutionFailedEvent({ flowId: 'flow_9', executionId: 'exec_1', error: 'timeout' }, catalog);
+    expect(failed.idempotencyKey).toBe('flows:flow_9:failed:exec_1');
+    expect(validateCanonicalEvent(failed, catalog)).toEqual({ ok: true, errors: [] });
+    // Perfil sem Calendar: nenhum evento dele no catálogo.
+    expect(catalog.entryFor('calendar:event.created')).toBeNull();
+  });
+
+  it('sem eventSchemas, a entrada existe mas só valida a estrutura', () => {
+    const tasks = contractFor('tasks', ['tasks:task.created']);
+    const catalog = buildEventCatalogFromContracts([tasks]);
+    expect(catalog.entryFor('tasks:task.created')?.data).toEqual([]);
+    const event = buildCanonicalEvent({ name: 'tasks:task.created', entityId: 'x', data: { anything: true } }, catalog);
+    expect(validateCanonicalEvent(event, catalog)).toEqual({ ok: true, errors: [] });
   });
 });
 

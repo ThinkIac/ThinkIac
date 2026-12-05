@@ -1,12 +1,15 @@
 # Eventos canônicos (envelope do kernel)
 
-O contrato de eventos vive no kernel, definido uma só vez — em
-`src/kernel/event-envelope.ts`. Tasks, Calendar e Flows apenas declaram o que
-emitem e o que assinam; até a migração da Fase 3, os três módulos duplicados
-da Fase 1 (`tasks: lib/contract.js`, `calendar: lib/integration-envelope.js`,
-`flows: lib/event-contract.js`) continuam valendo e são compatíveis campo a
-campo com este módulo. Ver a issue
-[ThinkIac/ThinkIac#81](https://github.com/ThinkIac/ThinkIac/issues/81).
+O formato do envelope vive no kernel, definido uma só vez — em
+`src/kernel/event-envelope.ts`. Os eventos de domínio vivem nos pacotes:
+cada pacote declara o que emite e o que assina no manifesto
+(`provides.events`, com o payload em `provides.eventSchemas`), e o kernel
+monta o catálogo do perfil no boot a partir dos pacotes instalados,
+selando-o depois da fiação. Até a migração da Fase 3, os três módulos
+duplicados da Fase 1 (`tasks: lib/contract.js`,
+`calendar: lib/integration-envelope.js`, `flows: lib/event-contract.js`)
+continuam valendo e são compatíveis campo a campo com este módulo. Ver a
+issue [ThinkIac/ThinkIac#81](https://github.com/ThinkIac/ThinkIac/issues/81).
 
 ## Envelope
 
@@ -33,10 +36,36 @@ campo com este módulo. Ver a issue
 - O envelope não é congelado: o bus entrega o payload por referência.
   Consumidores devem tratá-lo como somente-leitura.
 
-## Catálogo selado
+## Catálogo do perfil (dinâmico)
 
-Oito eventos, congelados no kernel. Estender o catálogo é mudar o kernel,
-não um manifesto.
+O kernel não define eventos de domínio — não há lista de eventos no
+kernel. O catálogo do perfil é montado no boot:
+
+1. Antes da fiação, o `bootstrap()` registra os `provides.events` de todos
+   os pacotes instalados (`EventCatalog.registerContract`, via
+   `registerPackageEvents`). O payload mínimo de cada evento vem do
+   `payloadSchema.required` do `eventSchemas` do pacote; sem schema
+   declarado, a entrada existe mas a validação cobre só a estrutura do
+   envelope — os pacotes precisam declarar `eventSchemas` para a validação
+   estrita de payload.
+2. Na fiação, `validatePackageContract` valida as assinaturas contra esse
+   catálogo: assinar um evento que nenhum pacote instalado emite nega o
+   pacote (`denied_contract`).
+3. Depois da fiação, o catálogo é selado (`sealEventCatalog`). Registrar
+   depois do selo lança; um pacote instalado depois do boot entra por
+   `addContractToCatalog`, que constrói um novo catálogo selado sem mutar
+   o anterior.
+
+Um perfil sem Calendar não tem `calendar:event.*` — assinar vira evento
+desconhecido. Um pacote novo registra os seus sem mudar o kernel: basta
+declarar `provides.events` (+ `eventSchemas`) no manifesto. O namespace
+`logos:` é reservado ao kernel: nenhum pacote pode declarar nele. Para
+testes e usos avulsos fora do boot, `registerDomainEvents` registra
+eventos no catálogo corrente e `buildEventCatalogFromContracts` monta um
+catálogo selado a partir de contratos.
+
+Quando Tasks, Calendar e Flows estão instalados, o catálogo tem os 8
+eventos da Fase 1 (o exemplo que os testes provam):
 
 | Evento | `data` mínimo | Legado |
 | --- | --- | --- |
@@ -71,15 +100,18 @@ builder nesse caso, como o Tasks já faz).
 
 ## `idempotencyKey`
 
-Formato: `<pacote>:<entityId>:<ação>:<versão>`. Duas exceções documentadas,
-herdadas dos pacotes:
+Formato padrão: `<pacote>:<entityId>:<ação>:<versão>`. Duas variações,
+ambas genéricas (nenhuma conhece um evento por nome):
 
 - `*.updated` aceita um fingerprint de conteúdo (`...:updated:1:<hash12>`,
   formato do Calendar): sem ele, dois updates diferentes do mesmo evento
   seriam indistinguíveis de uma reentrega.
-- `flows:execution.failed` usa `flows:<flowId>:failed:<executionId>` (formato
-  do Flows): uma chave `...:failed:1` por flow colidiria entre execuções
-  diferentes do mesmo flow.
+- Uma entrada de catálogo pode declarar `idempotencyTemplate` (ex.:
+  `{package}:{data.flowId}:{action}:{data.executionId}`), para eventos
+  por execução. Sem o template, duas execuções do mesmo flow colidiriam
+  na mesma chave; com ele, cada execução tem a sua. O template é declarado
+  pelo pacote emissor — no manifesto, ele é derivado do schema quando o
+  payload carrega `executionId`.
 
 ## `actor` e anti-loop
 
@@ -137,13 +169,14 @@ da Fase 4, não desta).
 
 ## Manifesto validado no boot
 
-`validatePackageContract` valida os nomes canônicos do manifesto contra o
-catálogo selado: todo nome canônico em `emits`/`subscribes` precisa existir
-no catálogo, e `emits` canônicos só existem no próprio namespace. Um nome
-fora do catálogo, ou um `emits` estrangeiro, nega o pacote
-(`denied_contract`) em vez de estourar em runtime. Nomes legados não são
-validados — depreciados, não removidos. A remoção de um nome legado só
-acontece quando o catálogo mostrar zero assinantes ativos nele.
+Os `provides.events` de um pacote SÃO as declarações que montam o
+catálogo: declarar um evento novo no próprio namespace é válido, não erro.
+`validatePackageContract` nega o pacote (`denied_contract`) quando o
+manifesto declara `emits` fora do próprio namespace (ou no namespace
+`logos:`, reservado ao kernel) ou assina um evento canônico que nenhum
+pacote instalado emite. Nomes legados não são validados — depreciados, não
+removidos. A remoção de um nome legado só acontece quando o catálogo
+mostrar zero assinantes ativos nele.
 
 ## Limitações conhecidas (Fase 1)
 
@@ -155,7 +188,15 @@ acontece quando o catálogo mostrar zero assinantes ativos nele.
 - A governança completa (aprovação uma vez/sempre, recibo v3, tela no Shell)
   é a Fase 2, fora deste PR. Eventos `logos:*` seguem isentos, como hoje.
 - Os pacotes ainda emitem com os módulos duplicados da Fase 1; a migração
-  para o contrato do kernel (e a remoção das cópias) é a Fase 3.
+  para o contrato do kernel (e a remoção das cópias) é a Fase 3. Na Fase 3,
+  cada pacote precisa declarar `provides.events` (+ `eventSchemas`) no
+  manifesto: sem a declaração, os eventos dele não entram no catálogo do
+  perfil. Os adaptadores da Fase 3 que leem `CANONICAL_EVENT_CATALOG`
+  (removido — era o catálogo fixo do kernel) passam a ler
+  `getEventCatalog().entries()`.
+- Sem `eventSchemas` declarado, a entrada do evento existe no catálogo mas
+  a validação do envelope cobre só a estrutura — a validação estrita de
+  payload (`data` obrigatório) depende do schema no manifesto.
 - `actor.id` padrão diverge entre pacotes (`'user'` no Tasks, `'unknown'`
   no Calendar); o kernel padroniza `'user'` e preserva qualquer `actor`
   informado.

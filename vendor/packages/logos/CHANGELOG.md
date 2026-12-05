@@ -5,17 +5,27 @@
 ### Added
 
 - Envelope canônico de eventos no kernel (`src/kernel/event-envelope.ts`):
-  catálogo selado com os 8 eventos da integração Tasks + Calendar + Flows,
-  builders, validação, emissão dupla legado + canônico (`EventBus.emitDual`),
-  anti-loop e dedupe por `idempotencyKey`. Ver `docs/events-canonical.md`.
+  formato do envelope, builders, validação, emissão dupla legado +
+  canônico (`EventBus.emitDual`), anti-loop e dedupe por `idempotencyKey`.
+  O kernel define só o formato: o catálogo de eventos do perfil é dinâmico
+  (`EventCatalog`) — montado no boot a partir dos `provides.events` (+
+  `eventSchemas`) dos pacotes instalados e selado depois da fiação. Sem
+  pacote, sem evento; um pacote novo registra os seus sem mudar o kernel.
+  Ver `docs/events-canonical.md`.
 - `$` em deny por padrão para publish/subscribe: pacote com lista `$` só
   alcança o próprio namespace e os nomes exatos declarados em `$` ou no
-  manifesto (`emits`/`subscribes`); o kernel valida os nomes canônicos do
-  manifesto contra o catálogo selado no boot. Eventos `logos:*` seguem
+  manifesto (`emits`/`subscribes`); o kernel valida as assinaturas do
+  manifesto contra o catálogo do perfil no boot. Eventos `logos:*` seguem
   isentos (exceção do kernel).
 
 ### Changed
 
+- `CANONICAL_EVENT_CATALOG` (o catálogo fixo com os 8 eventos de
+  Tasks/Calendar/Flows no kernel) foi removido: ele quebrava o Lógos por
+  perfil. Os pacotes passam a declarar seus eventos no manifesto e os
+  adaptadores da Fase 3 passam a ler `getEventCatalog().entries()`. Os
+  `provides.events` de um pacote são as declarações que montam o catálogo
+  — declarar um evento novo no próprio namespace é válido, não erro.
 - Removed the built-in runtime module list. Runtime capabilities are discovered
   from external packages exporting `createRuntimeModule(host)`.
 - Added the capability-neutral declaration shape and `register:<type>` delivery

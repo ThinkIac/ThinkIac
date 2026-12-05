@@ -1,11 +1,26 @@
 // kernel/event-envelope.ts — Envelope canônico de eventos do Lógos.
 //
-// O contrato de eventos vive no kernel, definido uma só vez. Tasks, Calendar e
-// Flows passam a apenas declarar o que emitem e o que assinam (Fase 3); até lá,
-// este módulo é a cópia canônica da qual os três módulos duplicados da Fase 1
-// (`tasks: lib/contract.js`, `calendar: lib/integration-envelope.js`,
-// `flows: lib/event-contract.js`) foram copiados — e com a qual este módulo é
-// compatível campo a campo, para que nenhum consumidor dos pacotes quebre.
+// O kernel define SÓ o formato do envelope: a regra de nome
+// `<pacote>:<entidade>.<ação>`, a validação estrutural, `changedFields`,
+// idempotência, anti-loop e `$` em deny. Ele NÃO define eventos de domínio.
+//
+// Os eventos de domínio são declarados pelos pacotes — no manifesto
+// (`provides.events`, com o payload em `provides.eventSchemas`) — e o kernel
+// monta o catálogo do perfil no boot a partir dos pacotes instalados,
+// selando-o depois da descoberta (ver `EventCatalog` e o `bootstrap()`).
+// Um perfil sem Calendar não tem `calendar:event.*`: assinar esse evento é
+// evento desconhecido. Um pacote novo (ex.: `memory`) registra os seus sem
+// mudar o kernel. Os únicos eventos que pertencem ao kernel são os `logos:*`
+// — e o namespace `logos:` é reservado: nenhum pacote pode declarar nele.
+//
+// Correção do PR #83 (issue #81): a primeira versão deste módulo congelava
+// no kernel um catálogo com os 8 eventos de Tasks/Calendar/Flows
+// ("estendê-lo é mudar o kernel"), o que quebrava o Lógos por perfil. As
+// definições dos 8 eventos não sumiram — elas vivem agora onde sempre
+// deveriam viver: nas declarações dos pacotes (ver
+// `buildEventCatalogFromContracts` e o teste `tests/event-envelope.test.ts`,
+// que registra os 8 via API pública, como um pacote faria). O envelope, os
+// nomes e o formato são idênticos aos da Fase 1.
 //
 // Envelope (versão 1):
 //
@@ -26,10 +41,7 @@
 //   especificação os mostra no topo do envelope. O kernel emite nos DOIS
 //   lugares (o topo espelha `data.changedFields`); a validação aceita os dois,
 //   para não rejeitar envelopes já emitidos pelos pacotes.
-// - `flows:execution.failed` usa `flows:<flowId>:failed:<executionId>` como
-//   `idempotencyKey` (formato do Flows), e não `flows:<flowId>:failed:1`: uma
-//   chave por flow colidiria entre execuções diferentes do mesmo flow.
-// - `updated` aceita um fingerprint opcional na chave
+// - `*.updated` aceita um fingerprint opcional na chave
 //   (`...:updated:1:<hash12>`, formato do Calendar), sem o qual dois updates
 //   diferentes do mesmo evento seriam indistinguíveis de uma reentrega.
 // - `actor.type` canônico é `user | flow | system`; `agent` é aceito por
@@ -85,6 +97,17 @@ export interface CanonicalCatalogEntry {
   /** Campos admitidos em `data` além do mínimo. */
   optionalData?: string[];
   description: string;
+  /**
+   * Template da `idempotencyKey`, com `{package}`, `{entityId}`, `{action}`
+   * e `{data.<campo>}`. Sem ele, vale o padrão
+   * `{package}:{entityId}:{action}:1`.
+   *
+   * É o mecanismo genérico que cobre eventos por execução: um evento cujo
+   * payload carrega `executionId` é chaveado por execução (ver
+   * `entryFromContractEvent`), em vez de o kernel conhecer o evento por
+   * nome — duas execuções do mesmo flow não colidem na mesma chave.
+   */
+  idempotencyTemplate?: string;
 }
 
 export interface CanonicalEventValidation {
@@ -93,64 +116,12 @@ export interface CanonicalEventValidation {
 }
 
 /**
- * Catálogo selado (Fase 1): os 8 eventos já provados nos três pacotes. O
- * catálogo é congelado — estendê-lo é mudar o kernel, não um manifesto.
- * Nomes legados são depreciados gradualmente, nunca renomeados de uma vez.
+ * Nome legado → nome canônico. `calendar:cancelled` é tratado como deleção.
+ *
+ * Tabela de compatibilidade da transição, não definição de eventos: ela só
+ * traduz os nomes antigos de um nível, que serão removidos com os legados.
+ * Não inclua eventos novos aqui — declare-os no manifesto do pacote.
  */
-export const CANONICAL_EVENT_CATALOG: ReadonlyArray<Readonly<CanonicalCatalogEntry>> = Object.freeze([
-  Object.freeze({
-    name: 'tasks:task.created', package: 'tasks', entity: 'task', action: 'created',
-    legacy: 'tasks:created',
-    data: ['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId'],
-    optionalData: ['priority', 'calendarEventId', 'originFlowId'],
-    description: 'Tarefa criada',
-  }),
-  Object.freeze({
-    name: 'tasks:task.updated', package: 'tasks', entity: 'task', action: 'updated',
-    legacy: 'tasks:updated',
-    data: ['taskId', 'changedFields', 'previous', 'current'],
-    description: 'Campo do modelo compartilhado da tarefa mudou',
-  }),
-  Object.freeze({
-    name: 'tasks:task.completed', package: 'tasks', entity: 'task', action: 'completed',
-    legacy: 'tasks:completed',
-    data: ['taskId', 'title', 'completedAt', 'completedBy'],
-    description: 'Tarefa concluída',
-  }),
-  Object.freeze({
-    name: 'tasks:task.deleted', package: 'tasks', entity: 'task', action: 'deleted',
-    legacy: 'tasks:deleted',
-    data: ['taskId', 'title'],
-    description: 'Tarefa removida',
-  }),
-  Object.freeze({
-    name: 'calendar:event.created', package: 'calendar', entity: 'event', action: 'created',
-    legacy: 'calendar:created',
-    data: ['eventId', 'title', 'startsAt', 'endsAt', 'attendeeIds'],
-    optionalData: ['sourceTaskId'],
-    description: 'Evento criado',
-  }),
-  Object.freeze({
-    name: 'calendar:event.updated', package: 'calendar', entity: 'event', action: 'updated',
-    legacy: 'calendar:updated',
-    data: ['eventId', 'changedFields', 'previous', 'current'],
-    description: 'Horário, título ou participantes mudaram',
-  }),
-  Object.freeze({
-    name: 'calendar:event.deleted', package: 'calendar', entity: 'event', action: 'deleted',
-    legacy: 'calendar:deleted',
-    data: ['eventId', 'title'],
-    description: 'Evento removido',
-  }),
-  Object.freeze({
-    name: 'flows:execution.failed', package: 'flows', entity: 'execution', action: 'failed',
-    legacy: null,
-    data: ['flowId', 'executionId', 'error', 'correlationId'],
-    description: 'Flow esgotou os retries',
-  }),
-]);
-
-/** Nome legado → nome canônico. `calendar:cancelled` é tratado como deleção no catálogo (ver Flows). */
 export const LEGACY_EVENT_NAMES: Readonly<Record<string, string>> = Object.freeze({
   'tasks:created': 'tasks:task.created',
   'tasks:updated': 'tasks:task.updated',
@@ -173,20 +144,275 @@ export function isCanonicalEventShape(name: unknown): name is string {
   return typeof name === 'string' && CANONICAL_EVENT_SHAPE.test(name);
 }
 
-export function catalogEntryFor(name: string): Readonly<CanonicalCatalogEntry> | null {
-  return CANONICAL_EVENT_CATALOG.find(entry => entry.name === name) ?? null;
+/** Decompõe `<pacote>:<entidade>.<ação>`; null quando o nome não tem o formato. */
+export function parseCanonicalEventName(name: string): { package: string; entity: string; action: string } | null {
+  const match = CANONICAL_EVENT_SHAPE.exec(name);
+  if (!match) return null;
+  return { package: match[1], entity: match[2], action: match[3] };
 }
 
-export function isCanonicalEventName(name: unknown): name is string {
-  return typeof name === 'string' && catalogEntryFor(name) !== null;
+function isRecord(value: unknown): value is Record<string, any> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function sameStringList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && [...left].sort().every((item, index) => item === [...right].sort()[index]);
+}
+
+function sameEntry(left: Readonly<CanonicalCatalogEntry>, right: Readonly<CanonicalCatalogEntry>): boolean {
+  // Só o comportamento conta para o conflito: `description` e
+  // `optionalData` são metadados (o manifesto e o adaptador do pacote
+  // podem descrever o mesmo evento com riqueza diferente sem conflitar).
+  return left.name === right.name
+    && left.package === right.package
+    && left.entity === right.entity
+    && left.action === right.action
+    && left.legacy === right.legacy
+    && sameStringList(left.data, right.data)
+    && (left.idempotencyTemplate ?? null) === (right.idempotencyTemplate ?? null);
+}
+
+function freezeEntry(entry: CanonicalCatalogEntry): Readonly<CanonicalCatalogEntry> {
+  // O cast é necessário: `Object.freeze` torna os arrays `readonly`, e a
+  // interface declara `data: string[]` (o conteúdo não é mutado em runtime).
+  return Object.freeze({
+    ...entry,
+    data: Object.freeze([...entry.data]),
+    optionalData: entry.optionalData ? Object.freeze([...entry.optionalData]) : undefined,
+  }) as Readonly<CanonicalCatalogEntry>;
+}
+
+/** Tradução reversa da tabela de legados (compatibilidade da transição). */
+function legacyForCanonicalName(name: string): string | null {
+  for (const [legacy, canonical] of Object.entries(LEGACY_EVENT_NAMES)) {
+    if (canonical === name) return legacy;
+  }
+  return null;
+}
+
+/**
+ * Deriva a entrada de catálogo de um evento declarado no manifesto de um
+ * pacote (`provides.events` + `provides.eventSchemas`):
+ *
+ * - `data` = campos obrigatórios do `payloadSchema.required` do schema do
+ *   evento; sem schema declarado, `data` é `[]` e a validação do envelope
+ *   cobre só a estrutura (os pacotes precisam declarar `eventSchemas` para
+ *   a validação estrita de payload voltar — ver `docs/events-canonical.md`).
+ * - `optionalData` = demais propriedades do `payloadSchema.properties`.
+ * - `legacy` = tradução reversa da tabela de compatibilidade, quando houver.
+ * - `idempotencyTemplate` = regra genérica para eventos por execução: um
+ *   evento cujo payload carrega `executionId` é chaveado por entidade +
+ *   execução (`{package}:{data.<id>}:{action}:{data.executionId}`), para
+ *   duas execuções não colidirem na mesma chave.
+ */
+function entryFromContractEvent(name: string, contract: PackageContractV1): CanonicalCatalogEntry {
+  const parsed = parseCanonicalEventName(name);
+  if (!parsed) throw new TypeError(`[logos] evento canônico inválido: ${name} (esperado <pacote>:<entidade>.<ação>)`);
+  const schema = contract.provides.eventSchemas?.[name];
+  const payloadSchema = isRecord(schema?.payloadSchema) ? schema.payloadSchema : {};
+  const required = Array.isArray(payloadSchema.required)
+    ? payloadSchema.required.filter((field): field is string => typeof field === 'string')
+    : [];
+  const properties = isRecord(payloadSchema.properties) ? Object.keys(payloadSchema.properties) : [];
+  let idempotencyTemplate: string | undefined;
+  if (required.includes('executionId')) {
+    const entityIdField = required.find(field => field !== 'executionId' && field.endsWith('Id'));
+    if (entityIdField) idempotencyTemplate = `{package}:{data.${entityIdField}}:{action}:{data.executionId}`;
+  }
+  return {
+    name,
+    package: contract.package.name,
+    entity: parsed.entity,
+    action: parsed.action,
+    legacy: legacyForCanonicalName(name),
+    data: required,
+    optionalData: properties.filter(field => !required.includes(field)),
+    description: '',
+    ...(idempotencyTemplate ? { idempotencyTemplate } : {}),
+  };
+}
+
+/**
+ * Catálogo de eventos de um perfil: o conjunto dos eventos declarados pelos
+ * pacotes instalados naquele perfil. O kernel não define eventos de domínio;
+ * ele só guarda, valida e sela o que os pacotes declararam.
+ *
+ * Ciclo de vida: o catálogo nasce vazio, recebe registros durante a
+ * descoberta dos pacotes no boot (`registerContract` / `register`) e é
+ * selado depois da fiação (`seal()`). Registrar depois de selado lança —
+ * um pacote instalado depois do boot entra por `addContractToCatalog`,
+ * que constrói um novo catálogo selado sem mutar o anterior.
+ */
+export class EventCatalog {
+  private readonly byName = new Map<string, Readonly<CanonicalCatalogEntry>>();
+  private sealedFlag = false;
+
+  constructor(initial: ReadonlyArray<CanonicalCatalogEntry> = []) {
+    for (const entry of initial) this.register(entry);
+  }
+
+  get sealed(): boolean {
+    return this.sealedFlag;
+  }
+
+  get size(): number {
+    return this.byName.size;
+  }
+
+  /** Foto congelada das entradas, na ordem de registro. */
+  entries(): ReadonlyArray<Readonly<CanonicalCatalogEntry>> {
+    return Object.freeze([...this.byName.values()]);
+  }
+
+  entryFor(name: string): Readonly<CanonicalCatalogEntry> | null {
+    return this.byName.get(name) ?? null;
+  }
+
+  has(name: string): boolean {
+    return this.byName.has(name);
+  }
+
+  /**
+   * Registra uma entrada declarada por um pacote. Idempotente quando a
+   * entrada já existe idêntica; lança em conflito (mesmo nome, outra
+   * definição), em nome fora do formato, em namespace alheio e após o selo.
+   * O namespace `logos:` é reservado ao kernel.
+   */
+  register(entry: CanonicalCatalogEntry): void {
+    const parsed = parseCanonicalEventName(entry.name);
+    if (!parsed) throw new TypeError(`[logos] evento canônico inválido: ${entry.name} (esperado <pacote>:<entidade>.<ação>)`);
+    if (parsed.package !== entry.package || parsed.entity !== entry.entity || parsed.action !== entry.action) {
+      throw new TypeError(`[logos] evento ${entry.name} não bate com o pacote/entidade/ação declarados`);
+    }
+    if (entry.package === 'logos') throw new TypeError(`[logos] namespace logos: é reservado ao kernel (o pacote não pode declarar ${entry.name})`);
+    if (!Array.isArray(entry.data)) throw new TypeError(`[logos] evento ${entry.name} precisa declarar data como lista de campos`);
+    const existing = this.byName.get(entry.name);
+    if (existing) {
+      if (sameEntry(existing, entry)) return;
+      throw new TypeError(`[logos] evento ${entry.name} já registrado pelo pacote ${existing.package} com outra definição`);
+    }
+    if (this.sealedFlag) {
+      throw new TypeError(`[logos] catálogo de eventos selado: ${entry.name} precisa ser declarado no manifesto antes do boot`);
+    }
+    this.byName.set(entry.name, freezeEntry(entry));
+  }
+
+  /**
+   * Registra os `provides.events` de um contrato de pacote (o manifesto é
+   * a fonte). Nomes legados e chamadas `::` não são eventos canônicos e
+   * passam direto. Um `provides` fora do próprio namespace nega o registro.
+   */
+  registerContract(contract: PackageContractV1): void {
+    for (const name of contract.provides.events ?? []) {
+      if (!isCanonicalEventShape(name)) continue;
+      const parsed = parseCanonicalEventName(name);
+      if (!parsed) continue;
+      if (parsed.package === 'logos') {
+        throw new TypeError(`[logos] ${contract.package.name} não pode declarar o evento ${name} do namespace logos: (reservado ao kernel)`);
+      }
+      if (parsed.package !== contract.package.name) {
+        throw new TypeError(`[logos] ${contract.package.name} não pode emitir o evento canônico ${name} do pacote ${parsed.package}`);
+      }
+      this.register(entryFromContractEvent(name, contract));
+    }
+  }
+
+  /** Remove as entradas de um pacote (só antes do selo; usado quando o pacote é negado no boot). */
+  unregisterPackage(packageName: string): void {
+    if (this.sealedFlag) throw new TypeError('[logos] catálogo de eventos selado: não é possível remover pacotes');
+    for (const [name, entry] of [...this.byName.entries()]) {
+      if (entry.package === packageName) this.byName.delete(name);
+    }
+  }
+
+  seal(): void {
+    this.sealedFlag = true;
+  }
+}
+
+/** Catálogo do perfil corrente (o do boot). Testes e usos avulsos usam o padrão; o boot o substitui pelo montado. */
+let defaultCatalog = new EventCatalog();
+
+export function getEventCatalog(): EventCatalog {
+  return defaultCatalog;
+}
+
+export function setEventCatalog(catalog: EventCatalog): void {
+  defaultCatalog = catalog;
+}
+
+/** Descarta o catálogo corrente e volta a um catálogo vazio (testes). */
+export function resetEventCatalog(): EventCatalog {
+  defaultCatalog = new EventCatalog();
+  return defaultCatalog;
+}
+
+export function createEventCatalog(initial: ReadonlyArray<CanonicalCatalogEntry> = []): EventCatalog {
+  return new EventCatalog(initial);
+}
+
+/** Sela o catálogo do perfil: depois daqui, nenhum evento novo entra sem novo boot/ativação. */
+export function sealEventCatalog(catalog: EventCatalog = defaultCatalog): void {
+  catalog.seal();
+}
+
+/**
+ * Registra eventos declarados em código por um pacote (o caminho dos
+ * adaptadores dos pacotes e dos testes). O manifesto continua sendo a fonte
+ * preferida no boot (`registerContract`); este é o registro explícito.
+ */
+export function registerDomainEvents(
+  packageName: string,
+  entries: ReadonlyArray<Omit<CanonicalCatalogEntry, 'package'>>,
+  catalog: EventCatalog = defaultCatalog,
+): void {
+  for (const entry of entries) catalog.register({ ...entry, package: packageName });
+}
+
+/** Registra os `provides.events` de um contrato no catálogo (ver `EventCatalog.registerContract`). */
+export function registerContractEvents(contract: PackageContractV1, catalog: EventCatalog = defaultCatalog): void {
+  catalog.registerContract(contract);
+}
+
+/**
+ * Monta o catálogo de um perfil a partir dos contratos dos pacotes
+ * instalados e o sela. É o que o boot faz: sem pacote, sem evento.
+ */
+export function buildEventCatalogFromContracts(contracts: ReadonlyArray<PackageContractV1>): EventCatalog {
+  const catalog = new EventCatalog();
+  for (const contract of contracts) catalog.registerContract(contract);
+  catalog.seal();
+  return catalog;
+}
+
+/**
+ * Ativação tardia de um pacote: constrói um novo catálogo selado com as
+ * entradas atuais + os `provides` do contrato, sem mutar o anterior.
+ * Retorna o catálogo de entrada quando nada de novo foi declarado.
+ */
+export function addContractToCatalog(contract: PackageContractV1, catalog: EventCatalog = defaultCatalog): EventCatalog {
+  const next = new EventCatalog(catalog.entries());
+  const before = next.size;
+  next.registerContract(contract);
+  if (next.size === before) return catalog;
+  next.seal();
+  return next;
+}
+
+export function catalogEntryFor(name: string, catalog: EventCatalog = defaultCatalog): Readonly<CanonicalCatalogEntry> | null {
+  return catalog.entryFor(name);
+}
+
+export function isCanonicalEventName(name: unknown, catalog: EventCatalog = defaultCatalog): name is string {
+  return typeof name === 'string' && catalog.entryFor(name) !== null;
 }
 
 export function canonicalNameForLegacy(name: string): string | null {
   return LEGACY_EVENT_NAMES[name] ?? null;
 }
 
-export function legacyNameForCanonical(name: string): string | null {
-  return catalogEntryFor(name)?.legacy ?? null;
+export function legacyNameForCanonical(name: string, catalog: EventCatalog = defaultCatalog): string | null {
+  return catalog.entryFor(name)?.legacy ?? legacyForCanonicalName(name);
 }
 
 export function isLegacyEventName(name: unknown): name is string {
@@ -214,14 +440,30 @@ export function fingerprint(value: unknown): string {
 /**
  * Formato da especificação: `<pacote>:<entityId>:<ação>:<versão>`, com um
  * fingerprint opcional (`...:1:<hash12>`) para diferenciar updates de
- * reentregas. Não usar para `flows:execution.failed` — ver
- * `buildExecutionFailedEvent`.
+ * reentregas.
  */
 export function idempotencyKeyFor({ package: pkg, entityId, action, version = EVENT_ENVELOPE_VERSION, fingerprint: fp }: {
   package: string; entityId: string; action: string; version?: number; fingerprint?: string;
 }): string {
   const base = `${pkg}:${entityId}:${action}:${version}`;
   return fp ? `${base}:${fp}` : base;
+}
+
+/** Resolve a chave da entrada: o template dela, ou o formato padrão. */
+function resolveIdempotencyKey(
+  entry: Readonly<CanonicalCatalogEntry>,
+  entityId: string,
+  data: Record<string, any>,
+  fingerprintValue?: string,
+): string {
+  if (entry.idempotencyTemplate) {
+    return entry.idempotencyTemplate
+      .replaceAll('{package}', entry.package)
+      .replaceAll('{entityId}', entityId)
+      .replaceAll('{action}', entry.action)
+      .replace(/\{data\.([A-Za-z0-9_]+)\}/g, (_match, field: string) => String(data?.[field] ?? ''));
+  }
+  return idempotencyKeyFor({ package: entry.package, entityId, action: entry.action, fingerprint: fingerprintValue });
 }
 
 function isActorType(value: unknown): value is CanonicalEventActorType {
@@ -294,11 +536,13 @@ function validateChangedFields(data: Record<string, any>, errors: string[]): voi
 }
 
 /**
- * Validação estrutural do envelope + catálogo. Não exige que o envelope tenha
- * `changedFields` no topo (os pacotes da Fase 1 ainda não o emitem), mas
- * quando presente ele precisa espelhar `data.changedFields`.
+ * Validação estrutural do envelope + catálogo do perfil. Não exige que o
+ * envelope tenha `changedFields` no topo (os pacotes da Fase 1 ainda não o
+ * emitem), mas quando presente ele precisa espelhar `data.changedFields`.
+ * Um nome fora do catálogo do perfil é evento desconhecido: nenhum pacote
+ * instalado o declara.
  */
-export function validateCanonicalEvent(value: unknown): CanonicalEventValidation {
+export function validateCanonicalEvent(value: unknown, catalog: EventCatalog = defaultCatalog): CanonicalEventValidation {
   const errors: string[] = [];
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { ok: false, errors: ['envelope precisa ser um objeto'] };
@@ -309,9 +553,9 @@ export function validateCanonicalEvent(value: unknown): CanonicalEventValidation
     errors.push('name é obrigatório');
     return { ok: false, errors };
   }
-  const entry = catalogEntryFor(envelope.name);
+  const entry = catalog.entryFor(envelope.name);
   if (!entry) {
-    errors.push(`name ${envelope.name} não está no catálogo selado de eventos canônicos`);
+    errors.push(`name ${envelope.name} não está no catálogo de eventos do perfil (nenhum pacote instalado o declara)`);
     return { ok: false, errors };
   }
   if (envelope.version !== EVENT_ENVELOPE_VERSION) errors.push(`version precisa ser ${EVENT_ENVELOPE_VERSION}`);
@@ -342,11 +586,9 @@ export function validateCanonicalEvent(value: unknown): CanonicalEventValidation
   }
   if (typeof envelope.idempotencyKey !== 'string' || !envelope.idempotencyKey) {
     errors.push('idempotencyKey é obrigatório');
-  } else if (envelope.name === 'flows:execution.failed') {
-    if (typeof envelope.data.flowId === 'string' && typeof envelope.data.executionId === 'string') {
-      const expected = `flows:${envelope.data.flowId}:failed:${envelope.data.executionId}`;
-      if (envelope.idempotencyKey !== expected) errors.push(`idempotencyKey de flows:execution.failed precisa ser ${expected}`);
-    }
+  } else if (entry.idempotencyTemplate) {
+    const expected = resolveIdempotencyKey(entry, envelope.source?.entityId ?? '', envelope.data);
+    if (envelope.idempotencyKey !== expected) errors.push(`idempotencyKey de ${envelope.name} precisa ser ${expected}`);
   } else if (envelope.source && typeof envelope.source.entityId === 'string') {
     const expected = idempotencyKeyFor({ package: entry.package, entityId: envelope.source.entityId, action: entry.action });
     if (envelope.idempotencyKey !== expected && !envelope.idempotencyKey.startsWith(`${expected}:`)) {
@@ -388,13 +630,14 @@ export interface BuildCanonicalEventInput {
 }
 
 /**
- * Monta o envelope canônico. O nome precisa estar no catálogo selado; `*.updated`
- * exige `changedFields` não vazio (derivado de `before`/`after` ou informado
- * em `data`); demais campos seguem o catálogo do evento.
+ * Monta o envelope canônico. O nome precisa estar no catálogo do perfil
+ * (declarado por um pacote instalado); `*.updated` exige `changedFields`
+ * não vazio (derivado de `before`/`after` ou informado em `data`); demais
+ * campos seguem a entrada do evento no catálogo.
  */
-export function buildCanonicalEvent(input: BuildCanonicalEventInput): CanonicalEventEnvelope {
-  const entry = catalogEntryFor(input.name);
-  if (!entry) throw new TypeError(`[logos] evento canônico desconhecido: ${input.name} (não está no catálogo selado)`);
+export function buildCanonicalEvent(input: BuildCanonicalEventInput, catalog: EventCatalog = defaultCatalog): CanonicalEventEnvelope {
+  const entry = catalog.entryFor(input.name);
+  if (!entry) throw new TypeError(`[logos] evento canônico desconhecido: ${input.name} (nenhum pacote instalado o declara — verifique provides.events do manifesto)`);
   if (!input.entityId || typeof input.entityId !== 'string') throw new TypeError('[logos] entityId é obrigatório');
   if (!input.data || typeof input.data !== 'object' || Array.isArray(input.data)) throw new TypeError('[logos] data precisa ser um objeto');
   const data: Record<string, any> = { ...input.data };
@@ -432,9 +675,7 @@ export function buildCanonicalEvent(input: BuildCanonicalEventInput): CanonicalE
     source: { package: entry.package, entityId: input.entityId },
     actor: normalizeActor(input.actor, originFlowId),
     correlationId: input.correlationId ?? newCorrelationId(),
-    idempotencyKey: input.idempotencyKey ?? (input.name === 'flows:execution.failed'
-      ? `flows:${data.flowId}:failed:${data.executionId}`
-      : idempotencyKeyFor({ package: entry.package, entityId: input.entityId, action: entry.action, fingerprint: input.fingerprint })),
+    idempotencyKey: input.idempotencyKey ?? resolveIdempotencyKey(entry, input.entityId, data, input.fingerprint),
     data,
   };
   if (isUpdated) envelope.changedFields = [...data.changedFields];
@@ -444,11 +685,14 @@ export function buildCanonicalEvent(input: BuildCanonicalEventInput): CanonicalE
 /**
  * `flows:execution.failed` no formato exato do Flows: a chave carrega o
  * `executionId` (cada execução é única; `...:failed:1` por flow colidiria
- * entre execuções) e a `correlationId` padrão é `corr_<executionId>`.
+ * entre execuções) e a `correlationId` padrão é `corr_<executionId>`. A
+ * chave vem do template da entrada do evento no catálogo — o kernel não
+ * conhece o evento por nome; sem a entrada registrada, o builder lança
+ * como qualquer `buildCanonicalEvent` de evento desconhecido.
  */
 export function buildExecutionFailedEvent({ flowId, executionId, error, correlationId, occurredAt, actor }: {
   flowId: string; executionId: string; error: string; correlationId?: string; occurredAt?: string; actor?: unknown;
-}): CanonicalEventEnvelope {
+}, catalog: EventCatalog = defaultCatalog): CanonicalEventEnvelope {
   const corr = correlationId ?? `corr_${executionId || 'unknown'}`;
   return buildCanonicalEvent({
     name: 'flows:execution.failed',
@@ -458,7 +702,7 @@ export function buildExecutionFailedEvent({ flowId, executionId, error, correlat
     occurredAt,
     actor: actor ?? { type: 'flow', id: String(flowId || '') },
     idempotencyKey: `flows:${flowId || ''}:failed:${executionId || ''}`,
-  });
+  }, catalog);
 }
 
 /**
@@ -531,31 +775,38 @@ export class EventDedupe {
 }
 
 /**
- * Valida o manifesto de um pacote contra o catálogo selado (boot): todo nome
- * canônico declarado em `emits` (`provides.events`) ou `subscribes`
- * (`permissions.events.*`) precisa existir no catálogo, e `emits` canônicos
- * só existem no próprio namespace. Nomes legados não são validados —
- * depreciados, não removidos.
+ * Valida o manifesto de um pacote contra o catálogo do perfil (boot).
+ *
+ * Os `provides.events` SÃO as declarações que montam o catálogo — declarar
+ * um evento novo no próprio namespace é válido, não erro. O que nega o
+ * pacote: `provides` fora do próprio namespace (ou no namespace `logos:`,
+ * reservado ao kernel) e `subscribes`/`publish`/`transform`/`veto`/
+ * `request` a um evento canônico que nenhum pacote instalado emite. Nomes
+ * legados não são validados — depreciados, não removidos.
  */
-export function validateManifestEvents(contract: PackageContractV1): CanonicalEventValidation {
+export function validateManifestEvents(contract: PackageContractV1, catalog: EventCatalog = defaultCatalog): CanonicalEventValidation {
   const errors: string[] = [];
   const pkg = contract.package.name;
-  const checkList = (list: readonly string[] | undefined, label: string) => {
-    for (const name of list ?? []) {
-      if (!isCanonicalEventShape(name)) continue;
-      if (!catalogEntryFor(name)) errors.push(`${label} declara o evento canônico desconhecido ${name} (fora do catálogo selado)`);
-    }
-  };
-  checkList(contract.provides.events, 'provides.events');
-  for (const operation of ['publish', 'subscribe', 'transform', 'veto', 'request'] as const) {
-    checkList(contract.permissions.events[operation], `permissions.events.${operation}`);
-  }
   for (const name of contract.provides.events ?? []) {
     if (!isCanonicalEventShape(name)) continue;
-    const entry = catalogEntryFor(name);
-    if (entry && entry.package !== pkg) {
-      errors.push(`provides.events não pode emitir o evento canônico ${name} do pacote ${entry.package}`);
+    const parsed = parseCanonicalEventName(name);
+    if (!parsed) continue;
+    if (parsed.package === 'logos') {
+      errors.push(`provides.events não pode declarar o evento canônico ${name} do namespace logos: (reservado ao kernel)`);
+    } else if (parsed.package !== pkg) {
+      errors.push(`provides.events não pode emitir o evento canônico ${name} do pacote ${parsed.package}`);
     }
+  }
+  const checkSubscription = (list: readonly string[] | undefined, label: string) => {
+    for (const name of list ?? []) {
+      if (!isCanonicalEventShape(name)) continue;
+      if (!catalog.entryFor(name)) {
+        errors.push(`${label} assina o evento canônico desconhecido ${name} (nenhum pacote instalado o emite)`);
+      }
+    }
+  };
+  for (const operation of ['publish', 'subscribe', 'transform', 'veto', 'request'] as const) {
+    checkSubscription(contract.permissions.events[operation], `permissions.events.${operation}`);
   }
   return { ok: errors.length === 0, errors };
 }
