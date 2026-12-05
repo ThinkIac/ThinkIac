@@ -41,6 +41,7 @@ export {
   buildEventCatalogFromContracts,
   buildExecutionFailedEvent,
   canonicalNameForLegacy,
+  catalogEntryFor,
   createEventCatalog,
   diffChangedFields,
   eventAction,
