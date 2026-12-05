@@ -4,6 +4,8 @@
 
 A ideia original é dar ao agente um computador onde possa agir. Para quem desenvolve, isso significa poder rastrear uma ação até a ferramenta, o pacote, o contrato e a política que a autorizou. Um prompt pode pedir uma investigação no workspace, propor um novo pacote ou especificar como duas aplicações devem cooperar.
 
+![ThinkIac App Showcase](https://github.com/user-attachments/assets/096355be-aee0-463e-be3d-5087e715b72a)
+
 [Primeiro prompt](#primeiro-prompt) · [Arquitetura](#arquitetura) · [Eventos](#eventos) · [LogosType](#logostype) · [Mapa do perfil padrão](#mapa-do-perfil-padrão) · [Instalação](#instalação-por-perfis)
 
 ## Primeiro prompt
