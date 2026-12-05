@@ -10,13 +10,20 @@ catálogo, a autoridade e a publicação nos módulos.
 O pacote chama-se `logostype` e o compilador é incluído no `bootstrap()` por
 padrão: um pacote novo só precisa de `package.json` + arquivos `.type` — sem
 `externalModules`, sem flag no perfil e sem instalar o compilador em cada
-pacote do workspace. O boot resolve o compilador antes de qualquer pacote e
-falha rápido com mensagem acionável se a instalação estiver incompleta
+pacote do workspace. O boot resolve o compilador antes de qualquer pacote
 (`resolveTypeCompiler()` em `src/kernel/type-source.ts`). A descoberta já
 escaneia `.type` junto com `.js`, `.coffee`/`.coffe`, `.schema`/`.scriba` e
 `.prisma`; contratos são validados no boot e o catálogo é selado antes de
 qualquer pacote rodar. JavaScript (CommonJS) continua aceito sem prazo de
 remoção — nada é migrado à força.
+
+O fail-fast é condicional: se a instalação está incompleta, o boot só falha
+quando o compilador faz falta de verdade — workspace com fontes `.type` ou
+perfil que exige o compilador (`bootstrap({ logosType: { required: true } })`).
+Num workspace só-JS sem `.type`, o boot continua com aviso visível
+(`[logos] LogosType compiler unavailable — continuing without .type support`)
+e só falha se um `.type` for compilado depois. Isso cobre deploys mínimos e
+processos isolados sem `.type`, que não devem quebrar por falta do compilador.
 
 O Lógos fixa uma única revisão explícita, nos dois lugares que instalam o
 compilador (`vendor/packages/logos/package.json` e `profiles/default.json`,
@@ -29,12 +36,14 @@ npm install ThinkIac/LogosType#6de04772b43ae85c8bf13bbcaff95f2c3c1555a6
 A linguagem JÁ está na `main` do ThinkIac/LogosType (não há PR pendente lá) e
 o pacote declara a versão `2.7.1` — o que ainda falta é a publicação: o nome
 `logostype` não existe no registry npm (404), então não há versão semântica
-para referenciar. Bloqueio para trocar o pin por versão: publicar o
-`logostype` (ou criar release/tag) no ThinkIac/LogosType e, em seguida,
-referenciar a versão nos dois `package.json` e regenerar o lockfile
-(`npm install`) — não basta editar o `resolved`, pois o `integrity` precisa
-corresponder ao tarball da nova revisão. HTTP, views e banco continuam
-externos ao launcher.
+para referenciar. Publicar o `logostype` é um follow-up do João (só ele pode
+decidir/publicar) e não bloqueia o fechamento desta fase: o pin em `6de0477`
+continua valendo até lá. Quando houver versão publicada, troca-se o pin por
+versão semântica — publicar o `logostype` (ou criar release/tag) no
+ThinkIac/LogosType e, em seguida, referenciar a versão nos dois `package.json`
+e regenerar o lockfile (`npm install`) — não basta editar o `resolved`, pois o
+`integrity` precisa corresponder ao tarball da nova revisão. HTTP, views e
+banco continuam externos ao launcher.
 
 ## Tudo começa por um módulo
 

@@ -34,6 +34,12 @@ export function typeCompilerSpec(): string {
  * quando a instalação está incompleta, em vez de falhar só no primeiro
  * arquivo .type escaneado. Não memoiza falhas: trocar LOGOS_TYPE_COMPILER
  * ou instalar o pacote permite nova tentativa no mesmo processo.
+ *
+ * O fail-fast em si é condicional e vive no bootstrap(): o boot só propaga
+ * este erro quando o compilador faz falta de verdade — workspace com fontes
+ * `.type` ou perfil que exige o compilador (`typeCompilerRequired()`).
+ * Num workspace só-JS sem `.type`, o boot degrada com aviso e continua.
+ * Compilar um `.type` sem compilador continua falhando aqui.
  */
 export function resolveTypeCompiler(): any {
   const spec = typeCompilerSpec();
@@ -67,6 +73,51 @@ export function getTypeCompilerInfo(): { spec: string; revision: string; version
     try { version = require(`${spec}/package.json`).version ?? null; } catch { /* sem versão legível */ }
   } catch { available = false; }
   return { spec, revision: LOGOSTYPE_PINNED_REVISION, version, available };
+}
+
+/** Diretórios ignorados ao procurar fontes `.type` no workspace. */
+const TYPE_SCAN_IGNORED_DIRS = new Set(['node_modules', 'test', 'tests', '__tests__']);
+
+/**
+ * Diz se o workspace tem ao menos um arquivo `.type`, em qualquer
+ * profundidade. Para na primeira ocorrência. Ignora `node_modules`,
+ * diretórios ocultos e diretórios de teste, e não segue diretórios
+ * simbolicamente ligados (sem risco de ciclo). Workspace inexistente ou
+ * ilegível conta como sem fontes: a varredura nunca quebra o boot — a
+ * falta real do compilador aparece quando um `.type` for compilado.
+ */
+export function workspaceHasTypeSources(workspace: string): boolean {
+  const stack: string[] = [workspace];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      if (entry.isDirectory()) {
+        if (TYPE_SCAN_IGNORED_DIRS.has(entry.name)) continue;
+        stack.push(path.join(dir, entry.name));
+      } else if (entry.isFile() && /\.type$/i.test(entry.name)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Regra de degradação do fail-fast (Fase 0, #81/#82): o boot só falha quando
+ * o compilador faz falta de verdade — workspace com fontes `.type` ou perfil
+ * que exige o compilador (`logosType.required` no `BootstrapConfig`). Sem
+ * isso, o boot continua com aviso visível e só falha se um `.type` for
+ * compilado depois.
+ */
+export function typeCompilerRequired(workspace: string, requiredByProfile: boolean): boolean {
+  return requiredByProfile || workspaceHasTypeSources(workspace);
 }
 
 /** Source formats compiled by the embedded LogosType/CoffeeScript compiler. */

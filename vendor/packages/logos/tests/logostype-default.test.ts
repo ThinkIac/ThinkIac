@@ -6,12 +6,17 @@
 // linguagem (sem externalModules, sem LOGOS_TYPE_COMPILER, sem flag no
 // perfil). Um pacote .js vizinho continua funcionando lado a lado.
 //
+// O fail-fast é condicional (#82): o boot só falha quando o compilador faz
+// falta de verdade — workspace com fontes `.type` ou perfil que exige o
+// compilador (`logosType.required`). Num workspace só-JS sem `.type`, o boot
+// continua com aviso visível em vez de falhar.
+//
 // A ordem importa: o teste de falha rápida roda primeiro, antes que o
 // compilador seja memorizado com a especificação boa.
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrap } from '../src/index';
-import { getTypeCompilerInfo, LOGOSTYPE_PINNED_REVISION, resolveTypeCompiler } from '../src/kernel/type-source';
+import { getTypeCompilerInfo, LOGOSTYPE_PINNED_REVISION, resolveTypeCompiler, typeCompilerRequired, workspaceHasTypeSources } from '../src/kernel/type-source';
 import { scanCache } from '../src/kernel/scan';
 import { makeWorkspace, FixtureWorkspace } from './helpers';
 
@@ -29,10 +34,60 @@ const port = () => 35000 + Math.floor(Math.random() * 2000);
 const block = (registration: string) => `###\n# @register ${registration}\n#\n###\n`;
 
 describe('LogosType por padrão (Fase 0)', () => {
-  it('falha rápido com mensagem acionável quando o compilador não existe', async () => {
+  it('falha rápido com mensagem acionável quando o compilador não existe e há .type no workspace', async () => {
+    // O .type existe (o conteúdo nem chega a ser compilado: o boot falha antes).
+    ws.pkg('precisa', { 'package.json': '{"name":"precisa"}', 'a.type': 'exports.a = 1\n' });
+    expect(workspaceHasTypeSources(ws.root)).toBe(true);
+    expect(typeCompilerRequired(ws.root, false)).toBe(true);
     process.env.LOGOS_TYPE_COMPILER = 'logos-type-compiler-inexistente';
     await expect(bootstrap({ workspace: ws.root })).rejects.toThrow(/LogosType compiler/i);
     await expect(bootstrap({ workspace: ws.root })).rejects.toThrow(/6de0477/);
+    expect(getTypeCompilerInfo().available).toBe(false);
+  });
+
+  it('workspaceHasTypeSources encontra .type em qualquer profundidade e ignora node_modules', () => {
+    expect(workspaceHasTypeSources(ws.root)).toBe(false);
+    expect(workspaceHasTypeSources(ws.root + '/nao-existe')).toBe(false);
+    const ws2 = makeWorkspace();
+    try {
+      ws2.pkg('node_modules/fake', { 'package.json': '{"name":"fake"}', 'x.type': 'exports.x = 1\n' });
+      expect(workspaceHasTypeSources(ws2.root)).toBe(false);
+    } finally {
+      ws2.cleanup();
+    }
+    ws.pkg('a/b', { 'package.json': '{"name":"a"}', 'deep.type': 'exports.x = 1\n' });
+    expect(workspaceHasTypeSources(ws.root)).toBe(true);
+    expect(typeCompilerRequired(ws.root, false)).toBe(true);
+    expect(typeCompilerRequired(ws.root, true)).toBe(true);
+  });
+
+  it('sem .type no workspace, o boot continua com aviso visível em vez de falhar', async () => {
+    process.env.LOGOS_TYPE_COMPILER = 'logos-type-compiler-inexistente';
+    expect(workspaceHasTypeSources(ws.root)).toBe(false);
+    expect(typeCompilerRequired(ws.root, false)).toBe(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const runtime = await bootstrap({ workspace: ws.root, port: port(), views: { enabled: false } });
+      running.push(runtime);
+      if (runtime.stabilizer) await runtime.stabilizer.workspaceReady;
+      expect(runtime.container.state('runtime').get('ready')).toBe(true);
+      expect(getTypeCompilerInfo().available).toBe(false);
+      const output = [...warn.mock.calls, ...log.mock.calls].flat().join('\n');
+      expect(output).toMatch(/LogosType compiler unavailable/i);
+      expect(output).toMatch(/continuing without \.type support/i);
+      expect(output).toMatch(/6de0477/);
+    } finally {
+      warn.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it('o perfil pode exigir o compilador mesmo sem .type no workspace', async () => {
+    process.env.LOGOS_TYPE_COMPILER = 'logos-type-compiler-inexistente';
+    expect(typeCompilerRequired(ws.root, true)).toBe(true);
+    await expect(bootstrap({ workspace: ws.root, logosType: { required: true } })).rejects.toThrow(/LogosType compiler/i);
+    await expect(bootstrap({ workspace: ws.root, logosType: { required: true } })).rejects.toThrow(/6de0477/);
     expect(getTypeCompilerInfo().available).toBe(false);
   });
 

@@ -3,6 +3,7 @@ import { bootstrap } from '../src/index';
 import { runAsPackage } from '../src/kernel/authority-context';
 import { Container } from '../src/kernel/container';
 import { emitPackageDeclarations, preparePackageResources } from '../src/kernel/declaration-events';
+import { getTypeCompilerInfo } from '../src/kernel/type-source';
 import { makeWorkspace } from './helpers';
 
 it('runs typed prompt extensions in order and replaces them transactionally', async () => {
@@ -101,6 +102,8 @@ it.skipIf(!isolationProvider)('runs declared extensions and a response across th
     workspace: ws.root, externalModules: [], modules: [isolation],
     eventGovernance: { enabled: true, prompt: () => 'once' },
   });
+  // Workspace com .type: o compilador continua obrigatório no boot.
+  expect(getTypeCompilerInfo().available).toBe(true);
   try {
     for (const folder of ['agent', 'plugin']) {
       const pkg = { ...runtime.container.registry.getPackage(folder), isolated: true };
