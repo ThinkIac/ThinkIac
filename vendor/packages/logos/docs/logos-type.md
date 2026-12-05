@@ -5,19 +5,35 @@ acrescenta declarações tipadas ao CoffeeScript 2. O Lógos compila em memória
 arquivos `.type`, `.coffee` e `.coffe`, carrega CommonJS e mantém o
 catálogo, a autoridade e a publicação nos módulos.
 
-## Instalação
+## Instalação — LogosType por padrão (Fase 0, #81)
 
-O pacote chama-se `logostype`. Este PR fixa o commit
-`acdcc6032ab94219e0d4a4d25b1538fb55fa19cf`, pois a implementação da linguagem
-está no PR do LogosType e ainda não está na `main` daquele repositório.
+O pacote chama-se `logostype` e o compilador é incluído no `bootstrap()` por
+padrão: um pacote novo só precisa de `package.json` + arquivos `.type` — sem
+`externalModules`, sem flag no perfil e sem instalar o compilador em cada
+pacote do workspace. O boot resolve o compilador antes de qualquer pacote e
+falha rápido com mensagem acionável se a instalação estiver incompleta
+(`resolveTypeCompiler()` em `src/kernel/type-source.ts`). A descoberta já
+escaneia `.type` junto com `.js`, `.coffee`/`.coffe`, `.schema`/`.scriba` e
+`.prisma`; contratos são validados no boot e o catálogo é selado antes de
+qualquer pacote rodar. JavaScript (CommonJS) continua aceito sem prazo de
+remoção — nada é migrado à força.
+
+O Lógos fixa uma única revisão explícita, nos dois lugares que instalam o
+compilador (`vendor/packages/logos/package.json` e `profiles/default.json`,
+com `resolved` e `integrity` no lockfile da raiz):
 
 ```bash
-npm install ThinkIac/LogosType#acdcc6032ab94219e0d4a4d25b1538fb55fa19cf
+npm install ThinkIac/LogosType#6de04772b43ae85c8bf13bbcaff95f2c3c1555a6
 ```
 
-Após o merge da linguagem, `npm install ThinkIac/LogosType#main` instala a versão
-nova. O lockfile do ThinkIac fixa a revisão para `npm ci`. Não é necessário
-instalar o compilador em cada pacote do workspace. HTTP, views e banco continuam
+A linguagem JÁ está na `main` do ThinkIac/LogosType (não há PR pendente lá) e
+o pacote declara a versão `2.7.1` — o que ainda falta é a publicação: o nome
+`logostype` não existe no registry npm (404), então não há versão semântica
+para referenciar. Bloqueio para trocar o pin por versão: publicar o
+`logostype` (ou criar release/tag) no ThinkIac/LogosType e, em seguida,
+referenciar a versão nos dois `package.json` e regenerar o lockfile
+(`npm install`) — não basta editar o `resolved`, pois o `integrity` precisa
+corresponder ao tarball da nova revisão. HTTP, views e banco continuam
 externos ao launcher.
 
 ## Tudo começa por um módulo
@@ -527,3 +543,4 @@ sem correspondência geram `RESOURCE_NOT_FOUND`. Uma publicação que falha
 preserva o catálogo anterior. O catálogo indexa declarações nomeadas com
 `@register`. O despacho de eventos e a política opcional `$` continuam usando
 seus contratos próprios.
+
