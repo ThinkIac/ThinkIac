@@ -43,7 +43,18 @@ export function typeCompilerSpec(): string {
  */
 export function resolveTypeCompiler(): any {
   const spec = typeCompilerSpec();
-  if (compiler !== undefined && compilerSpec === spec) return compiler;
+  if (compiler !== undefined) {
+    // O compilador resolvido é um singleton do processo. Um override
+    // explícito diferente (LOGOS_TYPE_COMPILER trocado) resolve de novo;
+    // o sumiço do override NÃO invalida o que já foi resolvido. O filho
+    // isolado congela `process.env` após o boot (só NODE_ENV sobrevive):
+    // a sonda do filho resolve o compilador pelo caminho absoluto e o
+    // memoiza, mas em `discover()` o override já sumiu e a especificação
+    // vira `logostype` — sem este guarda, a segunda resolução tentava
+    // `require('logostype')` sob o modelo de permissão do filho e o boot
+    // isolado morria (`Access to this API has been restricted`).
+    if (!process.env.LOGOS_TYPE_COMPILER || compilerSpec === spec) return compiler;
+  }
   try {
     compiler = require(spec);
   } catch (error: any) {

@@ -101,6 +101,26 @@ describe('LogosType por padrão (Fase 0)', () => {
     expect(typeof resolveTypeCompiler().compileResource).toBe('function');
   });
 
+  it('o compilador resolvido sobrevive ao sumiço do override (filho isolado congela process.env)', () => {
+    const first = resolveTypeCompiler();
+    expect(typeof first.compileResource).toBe('function');
+    const prev = process.env.LOGOS_TYPE_COMPILER;
+    try {
+      // Simula o filho isolado: após o boot, process.env é congelado e só
+      // NODE_ENV sobrevive — o override some, mas o compilador já resolvido
+      // continua válido e não é resolvido de novo.
+      delete process.env.LOGOS_TYPE_COMPILER;
+      expect(resolveTypeCompiler()).toBe(first);
+      expect(getTypeCompilerInfo().available).toBe(true);
+      // Override explícito diferente resolve de novo (mesmo módulo, via cache).
+      process.env.LOGOS_TYPE_COMPILER = require.resolve('logostype');
+      expect(resolveTypeCompiler()).toBe(first);
+    } finally {
+      if (prev === undefined) delete process.env.LOGOS_TYPE_COMPILER;
+      else process.env.LOGOS_TYPE_COMPILER = prev;
+    }
+  });
+
   it('um pacote novo compila um contrato .type, valida no boot e entra no catálogo', async () => {
     // "Template" mínimo de pacote novo: só package.json + .type.
     ws.pkg('catalogo/arith', { 'package.json': '{"name":"arith"}',
