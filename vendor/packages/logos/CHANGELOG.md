@@ -13,7 +13,12 @@
   `grantedAt`, `revokedAt`) e tela de aprovações no Shell
   (`listApprovals()` + `revoke()`, com efeito imediato). Origem unverified
   nunca recebe "sempre": a escolha é rebaixada para `once` com registro
-  explícito em auditoria. Governança ligada por padrão no perfil ThinkIac
+  explícito em auditoria. Recibo reutilizável exige `manifestHash`:
+  `approve()` direto com escopo `package`/`pair` e sem ele lança, e no
+  prompt a escolha degrada para `once` com auditoria
+  (`reason: 'missing-manifest-hash'`); recibos sem o hash, inclusive os
+  persistidos antes desta exigência, nunca autorizam entregas novas.
+  Governança ligada por padrão no perfil ThinkIac
   (`resolveEventGovernanceOptions`); desligar só em perfil nomeado e visível
   dev/teste. Eventos `logos:*` são a única exceção. Ver
   `docs/event-governance.md`.

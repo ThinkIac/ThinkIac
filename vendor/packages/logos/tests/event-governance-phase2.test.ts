@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sign } from 'node:crypto';
 import { Container } from '../src/kernel/container';
 import { runAsPackage } from '../src/kernel/authority-context';
 import { resolveEventGovernanceOptions } from '../src/kernel/governance-profile';
@@ -144,6 +145,85 @@ describe('origem unverified nunca recebe sempre', () => {
         target: 'target', operation: 'emit', payload: {}, flowId: null,
       });
       expect(() => container.eventGovernance.approve(request, 'package')).toThrow(/verified executable generation/);
+    } finally { ws.cleanup(); }
+  });
+});
+
+describe('recibo sem manifestHash nunca autoriza entrega nova', () => {
+  it('approve() direto com pair/package e sem manifestHash lança, mesmo com origem verificada', async () => {
+    const { ws, container } = setup(() => 'pair');
+    try {
+      container.eventGovernance.registerExecutionIdentity('source', 'sha256:gen-1');
+      const request = container.eventGovernance.createRequest({
+        event: 'a', source: 'source', sourceIntegrity: 'sha256:gen-1',
+        target: 'target', operation: 'emit', payload: {}, flowId: null,
+      });
+      expect(request.manifestHash).toBeNull();
+      expect(() => container.eventGovernance.approve(request, 'pair')).toThrow(/manifest hash/);
+      expect(() => container.eventGovernance.approve(request, 'package')).toThrow(/manifest hash/);
+      // once não exige manifesto: é só o registro da entrega corrente, que
+      // nunca autoriza entregas novas mesmo assim.
+      expect(container.eventGovernance.approve(request, 'once')).toMatchObject({ scope: 'once', manifestHash: null });
+    } finally { ws.cleanup(); }
+  });
+
+  it('prompt com pair para origem verificada sem manifesto degrada para once, com auditoria', async () => {
+    let prompts = 0;
+    const { ws, container } = setup(() => { prompts++; return 'pair'; });
+    try {
+      container.eventGovernance.registerExecutionIdentity('source', 'sha256:gen-1');
+      const calls = { calls: 0 };
+      subscribe(container, 'target', 'a', calls);
+      await emit(container, 'source', 'a');
+      await emit(container, 'source', 'a');
+      // O recibo once não é reutilizável: a segunda entrega pede de novo.
+      expect({ calls: calls.calls, prompts }).toEqual({ calls: 2, prompts: 2 });
+      for (const receipt of container.eventGovernance.list()) {
+        expect(receipt).toMatchObject({ receiptVersion: 3, scope: 'once', executionIdentity: 'sha256:gen-1' });
+      }
+      const audit = fs.readFileSync(path.join(ws.root, '.logos', 'event-governance', 'audit.jsonl'), 'utf8');
+      expect(audit).toContain('missing-manifest-hash');
+      expect(audit).toContain('requestedScope');
+    } finally { ws.cleanup(); }
+  });
+
+  it('recibo pair sem manifestHash carregado do disco não é reusado', async () => {
+    // Canônico igual ao do kernel (event-governance.ts): sem ele a assinatura
+    // do recibo adulterado não verifica e o load o descartaria por outro motivo.
+    const canonical = (value: any): string => {
+      if (value === undefined) return 'null';
+      if (value === null || typeof value !== 'object') return JSON.stringify(value);
+      if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+      return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+    };
+    let prompts = 0;
+    const { ws, container } = setup(() => { prompts++; return 'pair'; });
+    try {
+      container.eventGovernance.registerExecutionIdentity('source', 'sha256:gen-1', 'm1');
+      const calls = { calls: 0 };
+      subscribe(container, 'target', 'a', calls);
+      await emit(container, 'source', 'a');
+      expect(prompts).toBe(1);
+      const dataDir = path.join(ws.root, '.logos', 'event-governance');
+      // Adultera o recibo persistido: tira o manifestHash e reassina com a
+      // chave do host, como faria um recibo criado antes desta exigência.
+      const [receipt] = container.eventGovernance.list();
+      const { signature: _signature, revokedAt: _revokedAt, ...body } = receipt as any;
+      const tampered = { ...body, manifestHash: null };
+      tampered.signature = sign(null, Buffer.from(canonical(tampered)), fs.readFileSync(path.join(dataDir, 'signing-key.pem'), 'utf8')).toString('base64url');
+      fs.writeFileSync(path.join(dataDir, 'receipts.json'), JSON.stringify([{ ...tampered, revokedAt: null }], null, 2), { mode: 0o600 });
+      // Nova instância sobre o mesmo diretório: o recibo sem hash carrega
+      // (assinatura válida), mas não autoriza a entrega nova.
+      const container2 = new Container({ workspace: ws.root, eventGovernance: { enabled: true, prompt: () => { prompts++; return 'pair'; } } });
+      container2.eventGovernance.registerExecutionIdentity('source', 'sha256:gen-1', 'm1');
+      expect(container2.eventGovernance.list()).toHaveLength(1);
+      expect(container2.eventGovernance.list()[0]).toMatchObject({ scope: 'pair', manifestHash: null });
+      const request = container2.eventGovernance.createRequest({
+        event: 'a', source: 'source', sourceIntegrity: 'sha256:gen-1',
+        target: 'target', operation: 'emit', payload: {}, flowId: null,
+      });
+      expect(await container2.eventGovernance.authorize(request)).toBe(true);
+      expect(prompts).toBe(2);
     } finally { ws.cleanup(); }
   });
 });

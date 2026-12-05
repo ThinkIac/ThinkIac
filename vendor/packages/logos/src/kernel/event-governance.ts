@@ -89,7 +89,12 @@ export interface EventApprovalReceipt {
   targetPackage: string;
   /** Identidade verificável da execução aprovada; 'unverified' só com scope once. */
   executionIdentity: string;
-  /** Hash do manifesto aprovado; mudança de manifesto invalida o recibo. */
+  /**
+   * Hash do manifesto aprovado; mudança de manifesto invalida o recibo.
+   * Obrigatório para escopos reutilizáveis (`package`/`pair`): um recibo
+   * reutilizável sem ele nunca autoriza entrega nova. Recibos `once` podem
+   * não tê-lo — eles nunca autorizam entregas novas mesmo assim.
+   */
   manifestHash?: string | null;
   grantedBy: string;
   grantedAt: string;
@@ -352,6 +357,14 @@ export class EventGovernance {
       this.approve(request, 'once');
       return true;
     }
+    if ((normalized === 'package' || normalized === 'pair') && !request.manifestHash) {
+      // Origem verificada, mas sem manifesto conhecido: não há como amarrar
+      // o "sempre" ao que foi aprovado, então degrada para once com registro
+      // — o prompt nunca lança; só approve() direto exige o hash.
+      this.audit('decision', request, { choice: 'once', requestedScope: normalized, effectiveScope: 'once', reason: 'missing-manifest-hash' });
+      this.approve(request, 'once');
+      return true;
+    }
     this.audit('decision', request, { choice: normalized, ...(choice === 'flow' ? { requestedScope: 'flow', reason: 'legacy-flow-choice' } : {}) });
     this.approve(request, normalized);
     return true;
@@ -360,18 +373,21 @@ export class EventGovernance {
   /**
    * Um recibo v3 reutilizável autoriza a entrega quando: não revogado, com
    * assinatura válida para esta instância, mesma identidade de execução,
-   * mesmo manifesto (quando o recibo o amarra), mesma cadeia de delegação
-   * (quando a entrega é delegada) e escopo compatível — `pair` vale para o
-   * mesmo evento + origem + destino + operação; `package` vale para qualquer
-   * evento da mesma origem + destino + operação. Recibos `once` e recibos
-   * v1/v2 nunca autorizam entregas novas: são registro histórico.
+   * mesmo manifesto (obrigatório no recibo — um recibo reutilizável sem
+   * `manifestHash`, por exemplo persistido antes desta exigência, nunca
+   * autoriza entrega nova), mesma cadeia de delegação (quando a entrega é
+   * delegada) e escopo compatível — `pair` vale para o mesmo evento + origem
+   * + destino + operação; `package` vale para qualquer evento da mesma
+   * origem + destino + operação. Recibos `once` e recibos v1/v2 nunca
+   * autorizam entregas novas: são registro histórico.
    */
   private findReusableReceipt(request: EventDeliveryRequest): EventApprovalReceipt | null {
     for (const receipt of this.receipts.values()) {
       if (receipt.receiptVersion !== 3 || receipt.revokedAt) continue;
       if (receipt.scope !== 'package' && receipt.scope !== 'pair') continue;
+      if (!receipt.manifestHash) continue;
       if (receipt.executionIdentity !== request.executionIdentity) continue;
-      if (receipt.manifestHash && receipt.manifestHash !== request.manifestHash) continue;
+      if (receipt.manifestHash !== request.manifestHash) continue;
       if (receipt.sourcePackage !== request.source || receipt.targetPackage !== request.target) continue;
       if (receipt.operation !== request.operation) continue;
       if (receipt.scope === 'pair' && receipt.event !== request.event) continue;
@@ -411,9 +427,17 @@ export class EventGovernance {
     if (this.enabled) this.audit('decision', null, { source, event, choice: 'deny', reason: 'active-call-policy' });
   }
 
+  /**
+   * Emite um recibo v3. Escopos reutilizáveis (`package`/`pair`) exigem
+   * origem verificada **e** hash de manifesto conhecido: sem o hash, o
+   * "sempre" não pode ser amarrado ao que foi aprovado. Recibos `once`
+   * nunca autorizam entregas novas, então não exigem manifesto — é por
+   * eles que o prompt degrada (origem unverified ou manifesto desconhecido).
+   */
   approve(request: EventDeliveryRequest, scope: EventApprovalScope, issuer = this.options.issuer ?? 'local-user'): EventApprovalReceipt {
     if (!this.enabled) throw new Error('Event governance is disabled for this profile; approvals do not apply');
     if (scope !== 'once' && !this.verified(request)) throw new TypeError('Reusable approval requires a verified executable generation');
+    if ((scope === 'package' || scope === 'pair') && !request.manifestHash) throw new TypeError('Reusable approval requires a manifest hash');
     const now = new Date().toISOString();
     const body = {
       receiptVersion: 3 as const,

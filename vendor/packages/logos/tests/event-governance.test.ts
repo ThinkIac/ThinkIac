@@ -173,7 +173,12 @@ it('checks upstream strict request authority when delivery governance is disable
       $: [proxy],
       runtime: { contractVersion: 1, mode: 'strict' },
     }) });
-    const container = new Container({ workspace: ws.root });
+    // Fase 2: a governança vem ligada por padrão no perfil ThinkIac, então
+    // sem perfil a entrega é negada pela governança (EVENT_REQUEST_DENIED)
+    // antes de chegar à checagem de autoridade estrita a montante. O perfil
+    // 'dev' desliga a governança de forma explícita e visível — é o que este
+    // teste quer dizer com "governance is disabled".
+    const container = new Container({ workspace: ws.root, profile: 'dev' });
     const isText = (value: unknown): value is string => typeof value === 'string';
     const contract = { input: isText, output: isText };
     const downstream = () => { throw new Error('Unauthorized provider entry'); };

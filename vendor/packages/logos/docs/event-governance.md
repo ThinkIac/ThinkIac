@@ -69,11 +69,12 @@ Regras de reuso, avaliadas em `authorize()` antes de qualquer prompt:
 | `pair` | Mesmo evento + origem + destino + operação. |
 | `package` | Qualquer evento da mesma origem + destino + operação. |
 
-Em todos os casos reutilizáveis: mesma identidade de execução, mesmo hash
-de manifesto (quando o recibo o amarra) e mesma cadeia de delegação (quando
-a entrega é delegada). Recibos v1/v2 nunca autorizam entregas novas.
-Mudança de manifesto, nova geração de execução ou novo par invalidam o
-recibo — e a próxima entrega pede aprovação de novo.
+Em todos os casos reutilizáveis: mesma identidade de execução, o mesmo hash
+de manifesto (obrigatório: um recibo reutilizável sem `manifestHash` nunca
+autoriza entrega nova — nem um recibo persistido antes desta exigência) e
+mesma cadeia de delegação (quando a entrega é delegada). Recibos v1/v2 nunca
+autorizam entregas novas. Mudança de manifesto, nova geração de execução ou
+novo par invalidam o recibo — e a próxima entrega pede aprovação de novo.
 
 ### Origem unverified nunca recebe "sempre"
 
@@ -88,6 +89,13 @@ silencioso. O carregador apresenta identidades via
 opção `resolveExecutionIdentity`); `approve()` direto com escopo
 `package`/`pair` e origem unverified lança
 `TypeError: Reusable approval requires a verified executable generation`.
+`approve()` direto com escopo `package`/`pair` e sem `manifestHash` também
+lança (`TypeError: Reusable approval requires a manifest hash`): sem o hash,
+o "sempre" não pode ser amarrado ao que foi aprovado. No prompt, uma origem
+verificada sem manifesto conhecido degrada para `once` com auditoria
+(`requestedScope` + `reason: 'missing-manifest-hash'`), como na origem
+unverified — o prompt nunca lança. Recibos `once` nunca exigem manifesto,
+porque nunca autorizam entregas novas.
 A escolha legada `flow` (pré-Fase 2) continua valendo só para a entrega
 corrente.
 

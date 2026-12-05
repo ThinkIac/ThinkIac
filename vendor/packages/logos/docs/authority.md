@@ -10,7 +10,9 @@ With delivery governance active, a nested cross-package delivery checks its
 immediate caller and every upstream package caller for the destination and
 operation. A direct receipt never covers delegated delivery. Version 3 package
 receipts bind the delegation chain alongside the existing delivery fields.
-Direct delivery continues to use version 2 receipts. A handler's flow ID is
+Version 1/2 receipts never authorize new deliveries: they remain available
+for consultation and revocation, but a new delivery needs a version 3 receipt
+(or an install-manifest approval or a host grant). A handler's flow ID is
 available for tracing and cannot authorize nested delivery. Delegated approval
 supports once and package scopes. Audit entries contain the host chain and the
 existing payload hash.
