@@ -42,14 +42,14 @@ describe('event delivery governance', () => {
       expect({ calls, prompts }).toEqual({ calls: 4, prompts: 5 });
       expect(container.eventGovernance.list()).toHaveLength(5);
       for (const receipt of container.eventGovernance.list()) {
-        expect(receipt).toMatchObject({ decision: 'once', sourceIntegrity: 'unverified' });
+        expect(receipt).toMatchObject({ receiptVersion: 3, decision: 'once', sourceIntegrity: 'unverified' });
         expect(container.eventGovernance.verify(receipt)).toBe(true);
       }
       expect(() => container.eventGovernance.approve(request, 'package')).toThrow(/verified executable generation/);
     } finally { ws.cleanup(); }
   });
 
-  it('requires a flow ID and still prompts for every delivery of unverified code', async () => {
+  it('treats a legacy flow choice as a single delivery (Fase 2: flow saiu do prompt)', async () => {
     let prompts = 0;
     const { ws, container } = setup(() => { prompts++; return 'flow'; });
     try {
@@ -59,7 +59,9 @@ describe('event delivery governance', () => {
       await runAsPackage(container.authority, 'source', () => container.bus.emit('a', {}, { flowId: 'f1' }));
       await runAsPackage(container.authority, 'source', () => container.bus.emit('a', {}, { flowId: 'f2' }));
       await runAsPackage(container.authority, 'source', () => container.bus.emit('a', {}));
-      expect({ calls, prompts }).toEqual({ calls: 3, prompts: 4 });
+      // 'flow' não existe mais no prompt: cada entrega pede aprovação de novo
+      // (once), com ou sem flowId — o recibo legado nunca é reutilizável.
+      expect({ calls, prompts }).toEqual({ calls: 4, prompts: 4 });
       expect(container.eventGovernance.endFlow('f1')).toBe(0);
     } finally { ws.cleanup(); }
   });
@@ -155,7 +157,8 @@ it('binds delegated approvals to the immutable host delivery chain', async () =>
     expect(requests.filter(request => request.delegation).map(request => [
       request.source, request.flowId, request.delegation?.[0].event,
     ])).toEqual([['target', null, proxy], ['target', null, proxy], ['source', null, proxy], ['target', null, proxy], ['source', null, proxy]]);
-    expect(container.eventGovernance.list().filter(receipt => receipt.receiptVersion === 3 && receipt.decision === 'once')).toHaveLength(4);
+    // Fase 2: todo recibo novo é v3; os delegados se distinguem por delegationHash.
+    expect(container.eventGovernance.list().filter(receipt => receipt.delegationHash && receipt.decision === 'once')).toHaveLength(4);
     expect(delivered).toBe(4);
   } finally { ws.cleanup(); }
 });

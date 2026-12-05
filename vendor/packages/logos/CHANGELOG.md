@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- Governança de eventos, Fase 2 (#81): aprovação em bloco na instalação
+  (`EventGovernance.approveInstall`, amarrada ao hash do manifesto e à
+  identidade da execução), prompt na primeira entrega nova com exatamente 4
+  opções (negar / uma vez / sempre para o pacote / sempre para o par
+  origem→destino, escopo sugerido: par), recibo v3 persistente e revogável
+  (`receiptVersion: 3`, `scope`, `executionIdentity`, `grantedBy`,
+  `grantedAt`, `revokedAt`) e tela de aprovações no Shell
+  (`listApprovals()` + `revoke()`, com efeito imediato). Origem unverified
+  nunca recebe "sempre": a escolha é rebaixada para `once` com registro
+  explícito em auditoria. Governança ligada por padrão no perfil ThinkIac
+  (`resolveEventGovernanceOptions`); desligar só em perfil nomeado e visível
+  dev/teste. Eventos `logos:*` são a única exceção. Ver
+  `docs/event-governance.md`.
+
 ### Changed
 
 - Removed the built-in runtime module list. Runtime capabilities are discovered

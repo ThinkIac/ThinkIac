@@ -23,8 +23,10 @@ import { scanCache } from './kernel/scan';
 import { validatePackageContract } from './kernel/package-wiring';
 import { collectPackageDeclarations, emitPackageDeclarations } from './kernel/declaration-events';
 import { callPackageEvent } from './kernel/package-event-calls';
-export { EventGovernance } from './kernel/event-governance';
-export type { EventApprovalChoice, EventApprovalReceipt, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions } from './kernel/event-governance';
+export { EventGovernance, hashEventManifest } from './kernel/event-governance';
+export type { EventApprovalChoice, EventApprovalPromptRequest, EventApprovalReceipt, EventApprovalRecord, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions, EventInstallManifest, EventManifestApproval, LegacyEventApprovalChoice } from './kernel/event-governance';
+export { resolveEventGovernanceOptions } from './kernel/governance-profile';
+export type { GovernanceProfileName, ResolvedGovernanceOptions } from './kernel/governance-profile';
 import { resolveLogosDependencies } from './kernel/logos-dependencies';
 
 import { installExternalModules, externalApi, discoverExternalRuntimeModules, externalModulePath } from './kernel/external-modules';
@@ -510,3 +512,4 @@ export default bootstrap;
 
 export { formatResourceIdentity, ResourceResolutionError } from './kernel/resource-identity';
 export type { ResourceIdentity, ResourceReference } from './kernel/resource-identity';
+
