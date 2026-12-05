@@ -25,6 +25,40 @@ import { collectPackageDeclarations, emitPackageDeclarations } from './kernel/de
 import { callPackageEvent } from './kernel/package-event-calls';
 export { EventGovernance } from './kernel/event-governance';
 export type { EventApprovalChoice, EventApprovalReceipt, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions } from './kernel/event-governance';
+// Envelope canônico de eventos (kernel): catálogo selado, builders, validação,
+// emissão dupla, anti-loop e dedupe. Ver docs/events-canonical.md.
+export {
+  CANONICAL_EVENT_CATALOG,
+  EVENT_ENVELOPE_VERSION,
+  LEGACY_EVENT_NAMES,
+  EventDedupe,
+  buildCanonicalEvent,
+  buildExecutionFailedEvent,
+  canonicalNameForLegacy,
+  diffChangedFields,
+  eventAction,
+  fingerprint,
+  idempotencyKeyFor,
+  isCanonicalEnvelope,
+  isCanonicalEventName,
+  isCanonicalEventShape,
+  isLegacyEventName,
+  legacyNameForCanonical,
+  matchesChangedFields,
+  newCorrelationId,
+  newEventId,
+  normalizeActor,
+  shouldDeliverToFlow,
+  validateCanonicalEvent,
+  validateManifestEvents,
+} from './kernel/event-envelope';
+export type {
+  CanonicalCatalogEntry,
+  CanonicalEventActor,
+  CanonicalEventActorType,
+  CanonicalEventEnvelope,
+  CanonicalEventValidation,
+} from './kernel/event-envelope';
 import { resolveLogosDependencies } from './kernel/logos-dependencies';
 
 import { installExternalModules, externalApi, discoverExternalRuntimeModules, externalModulePath } from './kernel/external-modules';
@@ -405,6 +439,8 @@ export {
 } from './kernel/authority-context';
 export { PackageContext } from './kernel/package-context';
 export { callPackageEvent, EventPermissionRequiredError } from './kernel/package-event-calls';
+export { eventReachAllowed } from './kernel/event-call-policy';
+export type { EventReachOperation } from './kernel/event-call-policy';
 export { EffectScope, EffectScopeClosedError, EffectScopeRegistry } from './kernel/effects';
 export type {
   EffectAcquire, EffectDisposer, EffectDisposeError, EffectDisposeReport,

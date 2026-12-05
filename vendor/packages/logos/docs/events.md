@@ -55,3 +55,14 @@ bind the flow ID. Version 1 receipts require renewed approval. The audit
 records host grants, receipt reuse, prompt decisions and active call policy
 denials without recording payload contents. An approval cannot override a
 denial from an active `$` list or approve manifest expansion.
+
+## Eventos canônicos (envelope do kernel)
+
+Os eventos de integração entre pacotes (Tasks, Calendar, Flows) usam o
+envelope canônico do kernel — ver [eventos canônicos](events-canonical.md).
+O catálogo selado tem os 8 eventos da Fase 1 (`tasks:task.*`,
+`calendar:event.*`, `flows:execution.failed`); a emissão dupla legado +
+canônico sai por `EventBus.emitDual`; com lista `$`, o pacote só alcança o
+próprio namespace e os nomes exatos declarados em `$` ou no manifesto
+(`emits`/`subscribes`), e o kernel valida os nomes canônicos do manifesto
+contra o catálogo no boot. Eventos `logos:*` são exceção à governança.

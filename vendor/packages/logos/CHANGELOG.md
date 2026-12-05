@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Envelope canônico de eventos no kernel (`src/kernel/event-envelope.ts`):
+  catálogo selado com os 8 eventos da integração Tasks + Calendar + Flows,
+  builders, validação, emissão dupla legado + canônico (`EventBus.emitDual`),
+  anti-loop e dedupe por `idempotencyKey`. Ver `docs/events-canonical.md`.
+- `$` em deny por padrão para publish/subscribe: pacote com lista `$` só
+  alcança o próprio namespace e os nomes exatos declarados em `$` ou no
+  manifesto (`emits`/`subscribes`); o kernel valida os nomes canônicos do
+  manifesto contra o catálogo selado no boot. Eventos `logos:*` seguem
+  isentos (exceção do kernel).
+
 ### Changed
 
 - Removed the built-in runtime module list. Runtime capabilities are discovered
