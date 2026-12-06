@@ -148,8 +148,24 @@ export class EventBus {
   private enforce(operation: EventAuthorityOperation, resource: string, principal = currentAuthority().principal): void {
     // Event delivery governance supersedes manifest event lists. Packages may
     // always emit/listen; authority is decided for every cross-package edge.
-    if (this.governance?.enabled && principal.kind === 'package') return;
+    // A governança decide a entrega, mas não pode contornar a autoridade
+    // estrita em silêncio (Fase 2, #81): a decisão do manifesto continua
+    // sendo consultada e registrada no relatório de autoridade, para o
+    // chamador e para os chamadores delegados a montante. `check` registra
+    // sem lançar — a entrega segue decidida por
+    // EventGovernance.authorize(); uma negação do manifesto não veta uma
+    // aprovação da governança, e uma aprovação nunca supera a negação de
+    // uma lista `$` ativa (esta já é aplicada antes, em resolveInvocation).
     const access = this.authority ?? currentAuthority().access;
+    if (this.governance?.enabled && principal.kind === 'package') {
+      access?.check({ principal, surface: 'events', operation, resource });
+      if (operation === 'request' || operation === 'publish' || operation === 'transform') {
+        for (const origin of this.delegatedCallers(principal)) {
+          access?.check({ principal: origin, surface: 'events', operation, resource });
+        }
+      }
+      return;
+    }
     access?.enforce({ principal, surface: 'events', operation, resource });
     if (operation !== 'request' && operation !== 'publish' && operation !== 'transform') return;
     for (const origin of this.delegatedCallers(principal)) {
