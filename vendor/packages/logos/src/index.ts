@@ -25,10 +25,8 @@ import { addContractToCatalog, getEventCatalog, sealEventCatalog, setEventCatalo
 import { normalizePackageContract } from './kernel/package-contract';
 import { collectPackageDeclarations, emitPackageDeclarations } from './kernel/declaration-events';
 import { callPackageEvent } from './kernel/package-event-calls';
-export { EventGovernance, hashEventManifest } from './kernel/event-governance';
-export type { EventApprovalChoice, EventApprovalPromptRequest, EventApprovalReceipt, EventApprovalRecord, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions, EventInstallManifest, EventManifestApproval, LegacyEventApprovalChoice } from './kernel/event-governance';
-export { resolveEventGovernanceOptions } from './kernel/governance-profile';
-export type { GovernanceProfileName, ResolvedGovernanceOptions } from './kernel/governance-profile';
+export { EventGovernance } from './kernel/event-governance';
+export type { EventApprovalChoice, EventApprovalReceipt, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions } from './kernel/event-governance';
 // Envelope canônico de eventos (kernel): formato, builders, validação,
 // emissão dupla, anti-loop e dedupe. O kernel NÃO define eventos de domínio:
 // o catálogo do perfil é montado no boot a partir dos manifestos dos pacotes

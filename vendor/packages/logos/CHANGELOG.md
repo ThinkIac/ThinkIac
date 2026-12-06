@@ -17,31 +17,6 @@
   manifesto (`emits`/`subscribes`); o kernel valida as assinaturas do
   manifesto contra o catálogo do perfil no boot. Eventos `logos:*` seguem
   isentos (exceção do kernel).
-- Governança de eventos, Fase 2 (#81): aprovação em bloco na instalação
-  (`EventGovernance.approveInstall`, amarrada ao hash do manifesto e à
-  identidade da execução), prompt na primeira entrega nova com exatamente 4
-  opções (negar / uma vez / sempre para o pacote / sempre para o par
-  origem→destino, escopo sugerido: par), recibo v3 persistente e revogável
-  (`receiptVersion: 3`, `scope`, `executionIdentity`, `grantedBy`,
-  `grantedAt`, `revokedAt`) e tela de aprovações no Shell
-  (`listApprovals()` + `revoke()`, com efeito imediato). Origem unverified
-  nunca recebe "sempre": a escolha é rebaixada para `once` com registro
-  explícito em auditoria. Recibo reutilizável exige `manifestHash`:
-  `approve()` direto com escopo `package`/`pair` e sem ele lança, e no
-  prompt a escolha degrada para `once` com auditoria
-  (`reason: 'missing-manifest-hash'`); recibos sem o hash, inclusive os
-  persistidos antes desta exigência, nunca autorizam entregas novas.
-  Governança ligada por padrão no perfil ThinkIac
-  (`resolveEventGovernanceOptions`); desligar só em perfil nomeado e visível
-  dev/teste. Eventos `logos:*` são a única exceção. Ver
-  `docs/event-governance.md`.
-- Autoridade estrita com governança ligada (Fase 2, #81): os dois portões
-  precisam passar — uma negação do manifesto veta a entrega mesmo com
-  aprovação da governança (`AUTHORITY_DENIED`, lançado antes de qualquer
-  prompt). O veto é rastreável: a decisão negada fica registrada no relatório
-  de autoridade (`container.authority.report(pacote).operations` e
-  `.violations`), sem payload. Ver `docs/authority.md` e
-  `docs/event-governance.md`.
 
 ### Changed
 

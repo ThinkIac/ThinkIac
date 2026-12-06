@@ -28,7 +28,6 @@ import {
 import { ServiceGraph } from './services';
 import { ReactiveLifecycle } from './lifecycle';
 import { EventGovernance } from './event-governance';
-import { resolveEventGovernanceOptions } from './governance-profile';
 
 export interface LogosModule {
   name: string;
@@ -149,10 +148,7 @@ export class Container {
     process.env.PACKAGES_PATH = workspace; // v1 modules & packages read this
     this.registry = new PackageRegistry(workspace);
     this.eventContracts = new EventContractRegistry();
-    // Governança ligada por padrão no perfil ThinkIac (Fase 2, #81): só um
-    // perfil nomeado e visível de dev/teste desliga; `enabled: false` no
-    // perfil ThinkIac é ignorado e marcado como forçado (ver governance-profile.ts).
-    this.eventGovernance = new EventGovernance(resolveEventGovernanceOptions({ profile: config.profile, eventGovernance: config.eventGovernance ?? {} }), workspace);
+    this.eventGovernance = new EventGovernance(config.eventGovernance ?? {}, workspace);
     this.services = new ServiceGraph({ selections: config?.services?.selections });
     this.lifecycle = new ReactiveLifecycle({
       services: this.services,
@@ -334,4 +330,3 @@ export function getDefaultContainer(): Container {
   if (!_default) _default = new Container();
   return _default;
 }
-

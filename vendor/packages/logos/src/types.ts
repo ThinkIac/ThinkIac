@@ -142,10 +142,8 @@ export interface BootstrapConfig {
   hotReload?: HotReloadConfig;
   mcp?: McpConfig;
   storage?: StorageConfig;
-  /** User-governed delivery between packages. Ligada por padrão no perfil ThinkIac (Fase 2, #81); desligar só com perfil dev/teste. */
+  /** User-governed delivery between packages. Undeclared events remain emit-capable. */
   eventGovernance?: import('./kernel/event-governance').EventGovernanceOptions;
-  /** Perfil ativo: 'thinkiac' (padrão, governança ligada) | 'default' (idem) | 'dev' | 'test' (governança desligada, visível). */
-  profile?: 'thinkiac' | 'default' | 'dev' | 'test';
   /** Git over SSH, stabilized main deploys and on-demand branch previews. */
   repo?: RepoConfig | boolean;
   /** Resolver of Lógos Package dependencies through an npm-compatible registry. */
@@ -198,4 +196,3 @@ export interface LogosInstance {
   workspace: string;
   close(): Promise<void>;
 }
-
