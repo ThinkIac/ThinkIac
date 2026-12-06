@@ -31,16 +31,49 @@ export async function command(program, args, cwd) {
   });
 }
 
-async function gitPackage({ source, commit, destination }) {
+// Retries de rede no boot frio: o primeiro install baixa ~52 pacotes e roda
+// um npm install longo; uma falha transitória (rede, GitHub) não pode
+// descartar a geração parcial nem recomeçar do zero. Só o fetch (rede) e o
+// npm install são repetidos; init/remote/checkout são locais e não repetem.
+const FETCH_RETRY = { attempts: 3, delayMs: 1000, factor: 2 };
+const INSTALL_RETRY = { attempts: 3, delayMs: 5000, factor: 2 };
+
+/** Repete `task` com backoff exponencial; lança o último erro ao esgotar as tentativas. */
+export async function withRetry(task, { attempts = 3, delayMs = 1000, factor = 2, onRetry } = {}) {
+  let lastError;
+  let delay = delayMs;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try { return await task(attempt); }
+    catch (error) {
+      lastError = error;
+      if (attempt === attempts) break;
+      onRetry?.({ attempt, attempts, delay, error });
+      if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+      delay *= factor;
+    }
+  }
+  throw lastError;
+}
+
+function readFetchHead(destination) {
+  return new Promise((resolve, reject) => execFile('git', ['rev-parse', 'FETCH_HEAD'], { cwd: destination }, (error, stdout) => error ? reject(error) : resolve(stdout.trim())));
+}
+
+export async function gitPackage({ source, commit, destination, runCommand = command, revParse = readFetchHead, fetchRetry = {} }) {
   const { repository, revision } = parseSource(source);
   await fs.mkdir(destination, { recursive: true });
   // Git uses host credential helpers. No credentials are copied into profiles or locks.
-  await command('git', ['init', '--quiet', destination], path.dirname(destination));
-  await command('git', ['remote', 'add', 'origin', `https://github.com/${repository}.git`], destination);
-  await command('git', ['fetch', '--quiet', '--depth=1', 'origin', commit || revision], destination);
-  const hash = await new Promise((resolve, reject) => execFile('git', ['rev-parse', 'FETCH_HEAD'], { cwd: destination }, (error, stdout) => error ? reject(error) : resolve(stdout.trim())));
+  await runCommand('git', ['init', '--quiet', destination], path.dirname(destination));
+  await runCommand('git', ['remote', 'add', 'origin', `https://github.com/${repository}.git`], destination);
+  const ref = commit || revision;
+  await withRetry(
+    () => runCommand('git', ['fetch', '--quiet', '--depth=1', 'origin', ref], destination),
+    { ...FETCH_RETRY, ...fetchRetry, onRetry: ({ attempt, attempts, delay, error }) =>
+      console.log(`[profile] ${source}: git fetch falhou (tentativa ${attempt}/${attempts}, nova tentativa em ${delay}ms): ${error.message}`) },
+  );
+  const hash = await revParse(destination);
   if (!/^[a-f0-9]{40}$/.test(hash) || (commit && hash !== commit)) throw new Error('Commit recebido diverge do lockfile');
-  await command('git', ['checkout', '--quiet', '--detach', hash], destination);
+  await runCommand('git', ['checkout', '--quiet', '--detach', hash], destination);
   await fs.rm(path.join(destination, '.git'), { recursive: true, force: true });
   return hash;
 }
@@ -62,7 +95,7 @@ export function validateProfile(profile, lock, update = false) {
 }
 
 /** A new generation is published only after all downloads, builds and linking succeed. */
-export async function installProfile({ base, profileFile, update = false, fetchPackage = gitPackage, installNpm = true }) {
+export async function installProfile({ base, profileFile, update = false, fetchPackage = gitPackage, installNpm = true, runCommand = command, fetchRetry = {}, installRetry = {} }) {
   const profile = await json(profileFile);
   const lockFile = profileFile.replace(/\.json$/, '.lock.json');
   const lock = await json(lockFile).catch(() => null);
@@ -106,7 +139,7 @@ export async function installProfile({ base, profileFile, update = false, fetchP
         await fs.rm(destination, { recursive: true });
       }
       console.log(`[profile:${profile.name}] ${source}`);
-      const commit = await fetchPackage({ source, commit: update ? null : lock.dependencies[name].commit, destination });
+      const commit = await fetchPackage({ source, commit: update ? null : lock.dependencies[name].commit, destination, runCommand, fetchRetry });
       if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error(`Commit inválido: ${name}`);
       const manifest = await json(path.join(destination, 'package.json'));
       if (manifest.name !== name) throw new Error(`${source}: package.name ${manifest.name} difere de ${name}`);
@@ -136,7 +169,20 @@ export async function installProfile({ base, profileFile, update = false, fetchP
     await writeJson(path.join(stage, 'runtime-profile.json'), { config: profile.config || {} });
     await writeJson(path.join(stage, 'package.json'), { name: 'thinkiac-profile-installation', private: true, type: 'module', workspaces: Object.values(paths), dependencies: profile.npmDependencies || {}, overrides: profile.overrides || {}, logos: { cli: { supervisor: './vendor/packages/modules/supervisor/cli.cjs' } } });
     if (installNpm) {
-      await command(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--include=dev', '--legacy-peer-deps', '--no-audit', '--no-fund'], stage);
+      // As devDependencies de todos os workspaces já foram removidas dos
+      // manifests acima e o package.json raiz da geração não declara nenhuma:
+      // o boot do runtime só usa dependencies (o kernel Lógos é copiado
+      // pré-compilado de dist/ e seus scripts são removidos; o Tailwind das
+      // views vem de CDN). --omit=dev registra esse contrato em vez de
+      // depender da remoção, e evita baixar devDeps caso um manifesto futuro
+      // volte a declará-las. Scripts de lifecycle (prepare/postinstall) dos
+      // pacotes continuam executando — um prepare que precisasse de devDep já
+      // falharia hoje, porque as devDeps são removidas antes do install.
+      await withRetry(
+        () => runCommand(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--omit=dev', '--legacy-peer-deps', '--no-audit', '--no-fund'], stage),
+        { ...INSTALL_RETRY, ...installRetry, onRetry: ({ attempt, attempts, delay, error }) =>
+          console.log(`[profile:${profile.name}] npm install falhou (tentativa ${attempt}/${attempts}, nova tentativa em ${delay}ms): ${error.message}`) },
+      );
       for (const [dependency, source, target] of [
         ['@xterm/xterm', 'lib/xterm.js', 'xterm.js'],
         ['@xterm/xterm', 'css/xterm.css', 'xterm.css'],
