@@ -29,7 +29,7 @@ npm test -- tests/event-acceptance-phase4.test.ts
 | (f) Emissão dupla: legado primeiro, canônico depois; envelope inválido não emite nada | `(f) … › emissão dupla: legado primeiro, canônico depois…` |
 | (f) Preparo/falha: `updated` filtra por `changedFields`, `completed` remove o foco, `failed` audita; `updated` sem mudança não é emitido; anti-loop e dedupe | `(f) … › preparo e falha: updated filtra por changedFields…` |
 | (f) Sem aprovação, a cadeia inteira é negada e a auditoria não vaza payload | `(f) … › sem aprovação, a cadeia inteira é negada…` |
-| (f) O catálogo do kernel é o único (8 eventos) | `(f) … › o catálogo do kernel é o único…` |
+| (f) O catálogo do perfil é o único: os 8 eventos declarados pelos pacotes (dinâmico, sem lista fixa no kernel); cada teste os registra no `beforeEach` via `registerDomainEvents` | `(f) … › o catálogo do perfil é o único…` |
 | Regressão do CI do PR #84: com governança desligada (perfil `dev`), a autoridade estrita a montante nega com `AUTHORITY_DENIED` | `regressão do CI do PR #84 › com governança desligada (perfil dev)…` |
 
 ## Empilhamento
@@ -58,12 +58,13 @@ declarada, e o PR descreve o estado do CI de cada PR da pilha.
    job falhou com exit 128 sem detalhe nas anotações — ver o log do job.
 3. **CI do PR #83 verde** (ubuntu + macOS): envelope, `$` e emissão dupla
    passaram em `npm test`, build e passos isolados.
-4. **Export que falta no `logos`**: o adaptador do Flows (Fase 3,
-   `lib/kernel-events.js`) importa `catalogEntryFor` de `logos`, mas o
-   `src/index.ts` do PR #83 não o exporta — no Flows ele chega como
-   `undefined`. Na resolução do conflito de `src/index.ts` entre #83 e #84,
-   acrescentar `catalogEntryFor` à lista de exports do envelope (e manter os
-   dois blocos: envelope do #83 + governança do #84).
+4. **Export a preservar na resolução do conflito de `src/index.ts`**:
+   o adaptador do Flows (Fase 3, `lib/kernel-events.js`) importa
+   `catalogEntryFor` de `logos`. O `src/index.ts` do PR #83 (head
+   `53167f58`) já o exporta — verificado; o do PR #84 não tem o bloco do
+   envelope (ramificou da `main` antes do #83). Na resolução do conflito
+   de `src/index.ts` entre #83 e #84, manter os dois blocos: envelope do
+   #83 (incluindo `catalogEntryFor`) + governança do #84.
 5. **Recibo sem `manifestHash` não é invalidado por mudança de manifesto**
    (por desenho: `findReusableReceipt` só compara o hash "quando o recibo o
    amarra"). Um recibo concedido antes de qualquer manifesto existir

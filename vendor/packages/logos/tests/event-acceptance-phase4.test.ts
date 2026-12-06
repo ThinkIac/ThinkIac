@@ -23,8 +23,14 @@
 // Regressão incluída: o modo de falha do CI do PR #84 (governança desligada
 // tem que continuar negando por autoridade estrita a montante, com
 // AUTHORITY_DENIED — não EVENT_REQUEST_DENIED).
+//
+// O catálogo é dinâmico (PR #83): o kernel não define eventos — cada teste
+// registra os 8 eventos dos 3 pacotes no `beforeEach` via
+// `registerDomainEvents`, como um pacote faria no manifesto/adaptador.
+// Sem pacote instalado, o catálogo começa vazio e `buildCanonicalEvent` /
+// `validateCanonicalEvent` recusam os eventos.
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AccessController } from '../src/kernel/access-controller';
@@ -34,13 +40,16 @@ import { Container } from '../src/kernel/container';
 import { EventGovernance } from '../src/kernel/event-governance';
 import { normalizePackageContract } from '../src/kernel/package-contract';
 import {
-  CANONICAL_EVENT_CATALOG,
   EventDedupe,
   buildCanonicalEvent,
   buildExecutionFailedEvent,
+  catalogEntryFor,
   fingerprint,
+  getEventCatalog,
   isCanonicalEnvelope,
   matchesChangedFields,
+  registerDomainEvents,
+  resetEventCatalog,
   shouldDeliverToFlow,
   validateCanonicalEvent,
 } from '../src/kernel/event-envelope';
@@ -133,6 +142,43 @@ function approveAllInstalls(container: Container) {
     container.eventGovernance.approveInstall(manifest, { grantedBy: 'joao', executionIdentity: identity });
   }
 }
+
+/**
+ * As declarações dos 8 eventos, como os pacotes as declaram (mesmos nomes,
+ * mesmos campos obrigatórios e mesmos legados da Fase 1 do #83 — só o dono
+ * mudou: antes, o kernel; agora, os pacotes). O teste registra via API
+ * pública (`registerDomainEvents`).
+ */
+const THREE_PACKAGE_ENTRIES = {
+  tasks: [
+    { name: 'tasks:task.created', entity: 'task', action: 'created', legacy: 'tasks:created', data: ['taskId', 'title', 'status', 'dueAt', 'assigneeId', 'projectId'], optionalData: ['priority', 'calendarEventId', 'originFlowId'], description: 'Tarefa criada' },
+    { name: 'tasks:task.updated', entity: 'task', action: 'updated', legacy: 'tasks:updated', data: ['taskId', 'changedFields', 'previous', 'current'], description: 'Campo do modelo compartilhado da tarefa mudou' },
+    { name: 'tasks:task.completed', entity: 'task', action: 'completed', legacy: 'tasks:completed', data: ['taskId', 'title', 'completedAt', 'completedBy'], description: 'Tarefa concluída' },
+    { name: 'tasks:task.deleted', entity: 'task', action: 'deleted', legacy: 'tasks:deleted', data: ['taskId', 'title'], description: 'Tarefa removida' },
+  ],
+  calendar: [
+    { name: 'calendar:event.created', entity: 'event', action: 'created', legacy: 'calendar:created', data: ['eventId', 'title', 'startsAt', 'endsAt', 'attendeeIds'], optionalData: ['sourceTaskId'], description: 'Evento criado' },
+    { name: 'calendar:event.updated', entity: 'event', action: 'updated', legacy: 'calendar:updated', data: ['eventId', 'changedFields', 'previous', 'current'], description: 'Horário, título ou participantes mudaram' },
+    { name: 'calendar:event.deleted', entity: 'event', action: 'deleted', legacy: 'calendar:deleted', data: ['eventId', 'title'], description: 'Evento removido' },
+  ],
+  flows: [
+    { name: 'flows:execution.failed', entity: 'execution', action: 'failed', legacy: null, data: ['flowId', 'executionId', 'error', 'correlationId'], description: 'Flow esgotou os retries', idempotencyTemplate: '{package}:{data.flowId}:{action}:{data.executionId}' },
+  ],
+};
+
+/** Instala os 3 pacotes no catálogo (o perfil completo da especificação). */
+function installThreePackages(): void {
+  registerDomainEvents('tasks', [...THREE_PACKAGE_ENTRIES.tasks]);
+  registerDomainEvents('calendar', [...THREE_PACKAGE_ENTRIES.calendar]);
+  registerDomainEvents('flows', [...THREE_PACKAGE_ENTRIES.flows]);
+}
+
+// Cada teste parte do perfil completo (os 3 pacotes instalados): o catálogo
+// dinâmico do #83 substitui o CANONICAL_EVENT_CATALOG fixo removido.
+beforeEach(() => {
+  resetEventCatalog();
+  installThreePackages();
+});
 
 describe('(a) bypass por delegação', () => {
   it('aprovação direta do pacote não cobre a entrega delegada: o flow precisa do recibo próprio', async () => {
@@ -739,12 +785,15 @@ describe('(f) ponta a ponta Tasks → Calendar → Flows', () => {
     } finally { ws.cleanup(); }
   });
 
-  it('o catálogo do kernel é o único: os 8 eventos, sem cópia nos pacotes', () => {
-    expect(CANONICAL_EVENT_CATALOG.map(entry => entry.name)).toEqual([
+  it('o catálogo do perfil é o único: os 8 eventos declarados pelos pacotes, sem lista fixa no kernel', () => {
+    expect(getEventCatalog().entries().map(entry => entry.name)).toEqual([
       'tasks:task.created', 'tasks:task.updated', 'tasks:task.completed', 'tasks:task.deleted',
       'calendar:event.created', 'calendar:event.updated', 'calendar:event.deleted',
       'flows:execution.failed',
     ]);
+    // O adaptador do Flows (Fase 3) resolve a entrada pelo nome no catálogo.
+    expect(catalogEntryFor('flows:execution.failed')).toMatchObject({ package: 'flows', entity: 'execution', action: 'failed' });
+    expect(catalogEntryFor('tasks:task.archived')).toBeNull();
     // O fingerprint do Calendar diferencia updates de reentregas na chave.
     expect(fingerprint({ title: 'A' })).toMatch(/^[0-9a-f]{12}$/);
   });
