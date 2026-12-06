@@ -35,6 +35,13 @@
   (`resolveEventGovernanceOptions`); desligar só em perfil nomeado e visível
   dev/teste. Eventos `logos:*` são a única exceção. Ver
   `docs/event-governance.md`.
+- Autoridade estrita com governança ligada (Fase 2, #81): os dois portões
+  precisam passar — uma negação do manifesto veta a entrega mesmo com
+  aprovação da governança (`AUTHORITY_DENIED`, lançado antes de qualquer
+  prompt). O veto é rastreável: a decisão negada fica registrada no relatório
+  de autoridade (`container.authority.report(pacote).operations` e
+  `.violations`), sem payload. Ver `docs/authority.md` e
+  `docs/event-governance.md`.
 
 ### Changed
 
