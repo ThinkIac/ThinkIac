@@ -1,6 +1,10 @@
 {
   "version": 1,
   "name": "default",
+  "eventGovernance": {
+    "enabled": true,
+    "profile": "thinkiac"
+  },
   "dependencies": {
     "agent": "ThinkIac/agent#main",
     "auth": "ThinkIac/auth#main",
@@ -201,3 +205,4 @@
     ]
   }
 }
+
