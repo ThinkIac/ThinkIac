@@ -147,6 +147,26 @@ pacote não tem — o bus checa a origem direta e cada chamador delegado a
 montante, e um recibo direto nunca cobre entrega delegada (recibos v3
 amarram a cadeia de delegação via `delegationHash`).
 
+## Autoridade estrita: os dois portões precisam passar
+
+A governança não é o único portão. Antes dela, o bus aplica a autoridade do
+manifesto (`AccessController.enforce` em `EventBus.enforce`, para o chamador
+e para cada chamador delegado a montante): um pacote em modo `strict` ou
+`isolated` só entrega o evento que declarou em
+`runtime.permissions.events.<operação>`. Uma negação do manifesto veta a
+entrega mesmo com recibo "sempre" ou aprovação de instalação — o erro é
+`AUTHORITY_DENIED`, lançado antes de qualquer prompt da governança, então um
+veto nunca pede aprovação para se resolver.
+
+O veto é rastreável, não silencioso: a decisão negada (chamador, evento,
+operação, modo do manifesto e motivo, sem payload) fica registrada no
+relatório de autoridade — `container.authority.report(pacote).operations` e
+`.violations`. A lista `$` continua sendo o piso aplicado antes: uma negação
+de `$` também não pode ser superada por nenhuma aprovação. Ver
+[authority.md](authority.md) e o teste em
+`tests/event-governance-phase2.test.ts` ("autoridade estrita veta com
+governança ligada").
+
 ## Limitações conhecidas (Fase 2)
 
 - O bus em processo ainda marca a origem como `unverified` por padrão: a

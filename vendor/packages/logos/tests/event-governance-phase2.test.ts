@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sign } from 'node:crypto';
 import { Container } from '../src/kernel/container';
+import { normalizePackageContract } from '../src/kernel/package-contract';
 import { runAsPackage } from '../src/kernel/authority-context';
 import { resolveEventGovernanceOptions } from '../src/kernel/governance-profile';
 import { makeWorkspace } from './helpers';
@@ -295,6 +296,47 @@ describe('perfil e exceções', () => {
       const thinkiac = new Container({ workspace: ws.root, profile: 'thinkiac', eventGovernance: { enabled: false } });
       expect(thinkiac.eventGovernance.enabled).toBe(true);
       expect(thinkiac.eventGovernance.forcedOn).toBe(true);
+    } finally { ws.cleanup(); }
+  });
+});
+
+describe('autoridade estrita veta com governança ligada (enforce rastreável)', () => {
+  it('negação do manifesto bloqueia a entrega antes do prompt e fica registrada no relatório', async () => {
+    const ws = makeWorkspace('logos-event-governance-enforce-');
+    let prompts = 0;
+    try {
+      // `$` alcança agent::llm:call, mas o manifesto strict não declara
+      // permissions.events.publish para ele: o piso `$` passa, o manifesto veta.
+      const manifest = {
+        name: 'agenda', version: '1.0.0', $: ['agent::llm:call'],
+        runtime: { contractVersion: 1, mode: 'strict' },
+      };
+      ws.pkg('agenda', { 'package.json': JSON.stringify(manifest) });
+      const container = new Container({
+        workspace: ws.root,
+        eventGovernance: { enabled: true, prompt: () => { prompts++; return 'pair'; } },
+      });
+      container.registry.setActiveContract('agenda', normalizePackageContract(manifest));
+      const calls = { calls: 0 };
+      container.bus.on('agent::llm:call', () => calls.calls++, { owner: 'system' });
+
+      await expect(runAsPackage(container.authority, 'agenda', () =>
+        container.bus.emit('agent::llm:call', {}))).rejects.toMatchObject({
+        code: 'AUTHORITY_DENIED',
+        decision: {
+          caller: 'agenda', surface: 'events', operation: 'publish',
+          resource: 'agent::llm:call', allowed: false, declared: false,
+        },
+      });
+      // O veto acontece antes de qualquer prompt da governança e nada é entregue.
+      expect({ calls: calls.calls, prompts }).toEqual({ calls: 0, prompts: 0 });
+      // ...e a decisão negada está no relatório de autoridade, sem payload.
+      expect(container.authority.report('agenda').operations).toContainEqual(expect.objectContaining({
+        surface: 'events', operation: 'publish', resource: 'agent::llm:call', allowed: false, declared: false,
+      }));
+      expect(container.authority.report('agenda').violations).toContainEqual(expect.objectContaining({
+        surface: 'events', operation: 'publish', resource: 'agent::llm:call', allowed: false,
+      }));
     } finally { ws.cleanup(); }
   });
 });

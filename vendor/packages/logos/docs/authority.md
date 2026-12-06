@@ -21,6 +21,18 @@ Without delivery governance, nested requests, notifications and transformations
 also check upstream callers' event authority according to their manifest modes.
 The provider executes as its owner.
 
+Autoridade estrita com governança ligada (Fase 2, #81): com a governança
+ativa, a entrega de um evento precisa passar nos dois portões — a aprovação
+da governança (recibo v3, aprovação de instalação ou grant do host) e a
+autoridade do manifesto (`AccessController.enforce`, em `EventBus.enforce`,
+para o chamador e para cada chamador delegado a montante). Uma negação do
+manifesto veta a entrega mesmo com aprovação da governança (erro
+`AUTHORITY_DENIED`, com a decisão anexada), antes de qualquer prompt. O veto
+não é silencioso: `enforce` registra a decisão — permitida ou negada, com
+chamador, evento, operação, modo do manifesto e motivo, sem payload — no
+relatório de autoridade (`container.authority.report(pacote).operations`;
+negações também em `.violations`).
+
 The isolated executor associates child-to-host events and capability requests
 with an active host invocation. The host restores the invocation's original
 authority before running the mediator. Concurrent invocations have separate
