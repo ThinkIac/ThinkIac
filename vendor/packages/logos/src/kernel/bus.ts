@@ -152,10 +152,26 @@ export class EventBus {
     // nenhuma aprovação da governança de entrega pode superá-la, por isso
     // ela roda antes do retorno antecipado da governança abaixo.
     if (principal.kind === 'package') this.enforceDollarList(operation, resource, principal);
-    // Event delivery governance supersedes manifest event lists. Packages may
-    // always emit/listen; authority is decided for every cross-package edge.
-    if (this.governance?.enabled && principal.kind === 'package') return;
+    // Autoridade estrita (Fase 2, #81): com a governança ligada, os dois
+    // portões precisam passar — a negação do manifesto veta a entrega mesmo
+    // com aprovação da governança, e uma aprovação nunca supera a negação
+    // de uma lista `$` ativa (esta já é aplicada antes, em resolveInvocation).
+    // O veto não é silencioso: `enforce` consulta `check` por dentro e
+    // `check` registra a decisão (permitida ou negada, com chamador, evento,
+    // operação e motivo) no relatório de autoridade, para o chamador e para
+    // os chamadores delegados a montante — sem payload. A decisão negada fica
+    // visível em `container.authority.report(pacote).operations` e em
+    // `.violations`, antes mesmo de qualquer prompt da governança.
     const access = this.authority ?? currentAuthority().access;
+    if (this.governance?.enabled && principal.kind === 'package') {
+      access?.enforce({ principal, surface: 'events', operation, resource });
+      if (operation === 'request' || operation === 'publish' || operation === 'transform') {
+        for (const origin of this.delegatedCallers(principal)) {
+          access?.enforce({ principal: origin, surface: 'events', operation, resource });
+        }
+      }
+      return;
+    }
     access?.enforce({ principal, surface: 'events', operation, resource });
     if (operation !== 'request' && operation !== 'publish' && operation !== 'transform') return;
     for (const origin of this.delegatedCallers(principal)) {
