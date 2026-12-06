@@ -549,6 +549,14 @@ export type {
   PackageMode,
   ServiceRequirement,
 } from './kernel/package-contract';
+// Expansões de autoridade pendentes (descoberta por recálculo + aprovação
+// hash-bound; a superfície MCP vive no módulo externo de tools).
+export {
+  computePendingExpansion,
+  listPendingExpansions,
+  approvePendingExpansion,
+} from './kernel/authority-expansions';
+export type { PendingAuthorityExpansion, ApproveExpansionOptions } from './kernel/authority-expansions';
 // Compatibility isolation facade; stabilization is moving to an external module.
 export {
   requestReboot, rebootImpact, criticalPackages, isCritical, packageIsolation,
