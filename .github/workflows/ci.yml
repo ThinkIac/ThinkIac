@@ -50,3 +50,36 @@ jobs:
       - name: Test resource resolution and reload
         working-directory: vendor/packages/logos
         run: npm test -- tests/event-calls.test.ts tests/resource-transactions.test.ts
+      # Suítes novas do Lógos (issue #81, pilha #82 → #83 → #84 → #85).
+      #
+      # Cada suíte chega num PR da pilha junto com o código que testa, e os
+      # PRs são empilhados por rebase — por isso cada passo só roda quando o
+      # arquivo da suíte existe no checkout (`hashFiles(...) != ''`):
+      #   #82 roda só logostype-default; #83 soma event-envelope; #84 soma
+      #   event-governance-phase2; #85 roda as quatro.
+      # O guarda NÃO mascara falha: existindo o arquivo, o passo roda com
+      # falha normal (o job falha se a suíte falhar); ausente, o passo é
+      # pulado (skipped), nunca "verde" por omissão.
+      # A suíte de aceite (#85) empilha #83+#84 e só compila com os dois
+      # aplicados (imports de event-envelope/event-governance), por isso
+      # exige também os arquivos das duas suítes de base.
+      # TODO(#81): quando a pilha pousar na main, as quatro suítes passam a
+      # existir sempre — remover os `if:` e deixar os passos incondicionais,
+      # para que uma exclusão acidental do arquivo falhe o CI em vez de
+      # pular silenciosamente.
+      - name: Test LogosType by default (Fase 0)
+        working-directory: vendor/packages/logos
+        if: hashFiles('vendor/packages/logos/tests/logostype-default.test.ts') != ''
+        run: npm test -- tests/logostype-default.test.ts
+      - name: Test canonical event envelope (Fase 1)
+        working-directory: vendor/packages/logos
+        if: hashFiles('vendor/packages/logos/tests/event-envelope.test.ts') != ''
+        run: npm test -- tests/event-envelope.test.ts
+      - name: Test event governance phase 2 (Fase 2)
+        working-directory: vendor/packages/logos
+        if: hashFiles('vendor/packages/logos/tests/event-governance-phase2.test.ts') != ''
+        run: npm test -- tests/event-governance-phase2.test.ts
+      - name: Test event acceptance, no bypass delivers an event (Fase 4)
+        working-directory: vendor/packages/logos
+        if: hashFiles('vendor/packages/logos/tests/event-acceptance-phase4.test.ts') != '' && hashFiles('vendor/packages/logos/tests/event-envelope.test.ts') != '' && hashFiles('vendor/packages/logos/tests/event-governance-phase2.test.ts') != ''
+        run: npm test -- tests/event-acceptance-phase4.test.ts
