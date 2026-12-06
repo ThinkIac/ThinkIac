@@ -96,6 +96,8 @@ function lazyExport(module: string, name: string): any {
 
 
 import { registerDeclarations } from './kernel/scan';
+import { resolveTypeCompiler, getTypeCompilerInfo, typeCompilerRequired, LOGOSTYPE_PINNED_REVISION } from './kernel/type-source';
+export { resolveTypeCompiler, getTypeCompilerInfo, typeCompilerRequired, LOGOSTYPE_PINNED_REVISION } from './kernel/type-source';
 import { collectStructuralDeclaration } from './kernel/declarative-catalog';
 import type { BootstrapConfig, LogosInstance } from './types';
 
@@ -181,6 +183,25 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
     return closing;
   };
   try {
+    // LogosType é padrão desde a Fase 0 (#81): o compilador é resolvido no
+    // boot, antes de qualquer pacote, sem exigir externalModules nem outra
+    // configuração de linguagem. Se a instalação está incompleta, o boot só
+    // falha aqui quando o compilador faz falta de verdade — workspace com
+    // fontes `.type` ou perfil que exige o compilador (`logosType.required`).
+    // Num workspace só-JS sem `.type`, o boot continua com aviso visível e
+    // só falha se um `.type` for compilado depois (fail-fast condicional).
+    try {
+      resolveTypeCompiler();
+      const typeInfo = getTypeCompilerInfo();
+      container.log(`[logos] LogosType compiler ready (${typeInfo.spec}@${typeInfo.version ?? 'unknown'}, pin ${LOGOSTYPE_PINNED_REVISION.slice(0, 7)}…)`);
+    } catch (error) {
+      if (typeCompilerRequired(container.workspace, config.logosType?.required === true)) throw error;
+      const message = `[logos] LogosType compiler unavailable — continuing without .type support: ` +
+        `no .type files in workspace "${container.workspace}" and the profile does not require the compiler. ` +
+        `${(error as any)?.message ?? error} .type contracts will fail to compile until the compiler is installed.`;
+      container.log(message);
+      console.warn(message);
+    }
     // Installed before the 404 tail; assigned once isolated activation is ready.
     let activatePackage: PackageActivation | null = null;
 
@@ -587,3 +608,4 @@ export default bootstrap;
 
 export { formatResourceIdentity, ResourceResolutionError } from './kernel/resource-identity';
 export type { ResourceIdentity, ResourceReference } from './kernel/resource-identity';
+
