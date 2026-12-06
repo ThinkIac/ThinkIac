@@ -150,6 +150,14 @@ export interface BootstrapConfig {
   repo?: RepoConfig | boolean;
   /** Resolver of Lógos Package dependencies through an npm-compatible registry. */
   logosDependencies?: { registry?: string };
+  /**
+   * LogosType no boot (Fase 0, #81/#82): por padrão o compilador é resolvido
+   * e o boot só falha quando ele faz falta — workspace com fontes `.type`.
+   * Um perfil pode exigir o compilador mesmo sem `.type` no workspace com
+   * `logosType: { required: true }`; nesse caso o boot falha se ele estiver
+   * ausente. Sem `.type` e sem `required`, o boot continua com aviso visível.
+   */
+  logosType?: { required?: boolean };
   cors?: boolean | Record<string, any>;
   /** Extra express middleware run before package routers. */
   middleware?: Function[];

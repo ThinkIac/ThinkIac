@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import path from 'node:path';
 import { bootstrap } from '../src/index';
 import { runAsPackage } from '../src/kernel/authority-context';
-import { loadType } from '../src/kernel/type-source';
+import { getTypeCompilerInfo, loadType } from '../src/kernel/type-source';
 import { makeWorkspace } from './helpers';
 
 it('routes typed keys through the active package authority and preserves legacy indexing', async () => {
@@ -85,6 +85,8 @@ it.skipIf(!isolationProvider)('reads typed keys across the isolated process boun
       { name: 'db', phase: 'boot', api: { getScriba: () => ({ readByPrimaryKey }) }, install() {} },
     ],
   });
+  // Workspace com .type: o compilador continua obrigatório no boot.
+  expect(getTypeCompilerInfo().available).toBe(true);
   try {
     const start = (folder: string) => isolation.api.isolatedRunnerFor(runtime.container, {
       ...runtime.container.registry.getPackage(folder), isolated: true,
@@ -99,6 +101,37 @@ it.skipIf(!isolationProvider)('reads typed keys across the isolated process boun
     expect(readByPrimaryKey).toHaveBeenCalledTimes(1);
   } finally {
     await runtime.close();
+    workspace.cleanup();
+  }
+});
+
+// Degradação do fail-fast (#82) no caminho isolado: num workspace só-JS, sem
+// `.type`, o boot continua com aviso mesmo sem compilador — e o filho isolado
+// (que nem carrega o loader sem `.type` no pacote) roda normalmente.
+it.skipIf(!isolationProvider)('boots a JS-only package across the isolated boundary when the compiler is unavailable', async () => {
+  const { provideIsolation } = require(isolationProvider!);
+  const workspace = makeWorkspace();
+  workspace.pkg('plain', {
+    'package.json': JSON.stringify({ name: 'plain' }),
+    'echo.js': '/**\n * @register_tool echo\n */\nfunction echo(x) { return x; }\nexports.echo = echo;\n',
+  });
+  const prevCompiler = process.env.LOGOS_TYPE_COMPILER;
+  process.env.LOGOS_TYPE_COMPILER = 'logos-type-compiler-inexistente';
+  const isolation = provideIsolation({ authority: { runAsPackage } });
+  let runtime: any;
+  try {
+    runtime = await bootstrap({ workspace: workspace.root, externalModules: [], modules: [isolation] });
+    expect(getTypeCompilerInfo().available).toBe(false);
+    const runner = await isolation.api.isolatedRunnerFor(runtime.container, {
+      ...runtime.container.registry.getPackage('plain'), isolated: true,
+    });
+    expect(runner.pid).not.toBe(process.pid);
+    expect(runner.manifest.tools.map((tool: any) => tool.name)).toContain('echo');
+    await expect(runner.invoke(runner.manifest.tools[0].id, ['hello'])).resolves.toBe('hello');
+  } finally {
+    if (prevCompiler === undefined) delete process.env.LOGOS_TYPE_COMPILER;
+    else process.env.LOGOS_TYPE_COMPILER = prevCompiler;
+    if (runtime) await runtime.close();
     workspace.cleanup();
   }
 });

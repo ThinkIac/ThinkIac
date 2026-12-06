@@ -63,3 +63,14 @@ policy denials without recording payload contents. An approval cannot
 override a denial from an active `$` list or approve manifest expansion.
 Events `logos:*` are the only exception to governance. See
 [event governance](event-governance.md).
+
+## Eventos canônicos (envelope do kernel)
+
+Os eventos de integração entre pacotes (Tasks, Calendar, Flows) usam o
+envelope canônico do kernel — ver [eventos canônicos](events-canonical.md).
+O catálogo do perfil é montado no boot a partir dos manifestos dos pacotes
+instalados (sem pacote, sem evento); a emissão dupla legado +
+canônico sai por `EventBus.emitDual`; com lista `$`, o pacote só alcança o
+próprio namespace e os nomes exatos declarados em `$` ou no manifesto
+(`emits`/`subscribes`), e o kernel valida as assinaturas do manifesto
+contra o catálogo do perfil no boot. Eventos `logos:*` são exceção à governança.
