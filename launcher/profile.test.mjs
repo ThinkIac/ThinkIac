@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { installProfile, parseSource, inside, validateProfile } from './profile.mjs';
+import { installProfile, parseSource, inside, validateProfile, withRetry, gitPackage } from './profile.mjs';
 
 const sha = 'a'.repeat(40);
 async function fixture(t, dependencies = { sample: 'ThinkIac/sample#main' }) {
@@ -130,6 +130,58 @@ test('npm build failure never publishes an incomplete installation', async t => 
   } }), /código/);
   assert.equal(JSON.parse(await fs.readFile(path.join(base, '.thinkiac/test/current.json'))).directory, first.directory);
 });
+test('withRetry returns after transient failures and throws the last error when exhausted', async () => {
+  let calls = 0;
+  assert.equal(await withRetry(async () => { if (++calls < 3) throw new Error(`falha ${calls}`); return 'ok'; }, { attempts: 3, delayMs: 0 }), 'ok');
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(withRetry(async () => { calls++; throw new Error(`falha ${calls}`); }, { attempts: 3, delayMs: 0 }), /falha 3/);
+  assert.equal(calls, 3);
+});
+test('git fetch transient failure retries and succeeds without refetching other packages', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'thinkiac-git-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  const destination = path.join(tmp, 'sample');
+  const seen = [];
+  const runCommand = async (program, args) => {
+    seen.push(args.join(' '));
+    if (args[0] === 'fetch' && seen.filter(call => call.startsWith('fetch')).length < 3) throw new Error('git terminou com código 128');
+  };
+  const hash = await gitPackage({ source: 'ThinkIac/sample#main', commit: sha, destination, runCommand, revParse: async () => sha, fetchRetry: { delayMs: 0 } });
+  assert.equal(hash, sha);
+  assert.equal(seen.filter(call => call.startsWith('fetch')).length, 3);
+  assert.equal(seen.filter(call => call.startsWith('init')).length, 1);
+});
+test('git fetch failure on every attempt aborts the package', async t => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'thinkiac-git-'));
+  t.after(() => fs.rm(tmp, { recursive: true, force: true }));
+  let fetches = 0;
+  const runCommand = async (program, args) => { if (args[0] === 'fetch') { fetches++; throw new Error('git terminou com código 128'); } };
+  await assert.rejects(gitPackage({ source: 'ThinkIac/sample#main', commit: sha, destination: path.join(tmp, 'sample'), runCommand, revParse: async () => sha, fetchRetry: { delayMs: 0 } }), /código 128/);
+  assert.equal(fetches, 3);
+});
+test('npm install retries transient failures with --omit=dev', async t => {
+  const { options } = await fixture(t);
+  const calls = [];
+  const runCommand = async (program, args) => {
+    calls.push([program, args]);
+    if (calls.length < 3) throw new Error(`${program} terminou com código 1`);
+  };
+  const result = await installProfile({ ...options, installNpm: true, runCommand, installRetry: { delayMs: 0 } });
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0][1].includes('--omit=dev'));
+  assert.ok(!calls[0][1].includes('--include=dev'));
+  assert.equal(JSON.parse(await fs.readFile(path.join(result.directory, 'installation.json'), 'utf8')).directory, result.directory);
+});
+test('npm install failure on every attempt keeps the previous installation', async t => {
+  const { options, base } = await fixture(t);
+  const first = await installProfile(options);
+  let calls = 0;
+  await assert.rejects(installProfile({ ...options, update: true, installNpm: true, runCommand: async () => { calls++; throw new Error('npm terminou com código 1'); }, installRetry: { delayMs: 0 } }), /código 1/);
+  assert.equal(calls, 3);
+  assert.equal(JSON.parse(await fs.readFile(path.join(base, '.thinkiac/test/current.json'))).directory, first.directory);
+});
+
 test('default profile includes all selected providers and apps, with no runtime code in base', async () => {
   const root = new URL('../', import.meta.url);
   const profile = JSON.parse(await fs.readFile(new URL('profiles/default.json', root)));
