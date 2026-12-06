@@ -11,11 +11,14 @@ import * as manifest from './manifest';
 import * as performance from './http-performance';
 import * as utils from './utils';
 import * as stabilization from '../stabilizer/isolation';
+import * as packageContract from './package-contract';
+import * as authorityExpansions from './authority-expansions';
 export function modulePrimitives() {
   return { authority, context, debug, scan, isolation, lifecycle: stabilizationPorts(), ports: {
     'kernel/authority-context': authority, 'kernel/context': context, 'kernel/debug-log': debug,
     'kernel/scan': scan, 'kernel/conditions': conditions, 'kernel/middleware': middleware,
     'kernel/manifest': manifest, 'kernel/http-performance': performance, 'kernel/utils': utils,
     'core/isolated/bridge': isolation, 'stabilizer/isolation': stabilization,
+    'kernel/package-contract': packageContract, 'kernel/authority-expansions': authorityExpansions,
   } };
 }

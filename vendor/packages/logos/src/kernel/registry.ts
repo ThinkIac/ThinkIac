@@ -106,6 +106,11 @@ export class PackageRegistry {
     return this.activeContracts.get(folder) ?? null;
   }
 
+  /** Folders with a currently serving (active) contract, sorted. */
+  activeContractFolders(): string[] {
+    return [...this.activeContracts.keys()].sort();
+  }
+
   snapshot(): Record<string, any> {
     return Object.fromEntries(this.states);
   }

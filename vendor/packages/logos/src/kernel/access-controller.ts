@@ -280,6 +280,22 @@ export class AccessController {
     return approval;
   }
 
+  /**
+   * Non-consuming read of a recorded expansion approval, for UIs that need
+   * to show "already approved, commit next" without spending the approval.
+   * Returns null when nothing is recorded for the exact hash-bound triple.
+   */
+  peekExpansionApproval(input: Omit<AuthorityExpansionApproval, 'decisionId'>): Readonly<AuthorityExpansionApproval> | null {
+    const key = `${input.package}\0${input.beforeHash}\0${input.afterHash}`;
+    const approval = this.expansionApprovals.get(key);
+    if (!approval) return null;
+    const expected = [...new Set(input.expanded)].sort();
+    if (approval.expanded.length !== expected.length || approval.expanded.some((item, index) => item !== expected[index])) {
+      return null;
+    }
+    return approval;
+  }
+
   report(packageName?: string): AuthorityReport {
     const operations = this.operations.filter(item => !packageName || item.caller === packageName);
     return Object.freeze({
