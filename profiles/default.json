@@ -1,6 +1,10 @@
 {
   "version": 1,
   "name": "default",
+  "eventGovernance": {
+    "enabled": true,
+    "profile": "thinkiac"
+  },
   "dependencies": {
     "agent": "ThinkIac/agent#main",
     "auth": "ThinkIac/auth#main",
@@ -166,7 +170,7 @@
     "svelte": "5.57.3",
     "svelte-dnd-action": "^0.9.51",
     "systeminformation": "^5.31.5",
-    "logostype": "github:ThinkIac/LogosType#acdcc6032ab94219e0d4a4d25b1538fb55fa19cf"
+    "logostype": "github:ThinkIac/LogosType#6de04772b43ae85c8bf13bbcaff95f2c3c1555a6"
   },
   "overrides": {
     "effect": "^3.22.5",
@@ -201,3 +205,4 @@
     ]
   }
 }
+

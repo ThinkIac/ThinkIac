@@ -142,12 +142,22 @@ export interface BootstrapConfig {
   hotReload?: HotReloadConfig;
   mcp?: McpConfig;
   storage?: StorageConfig;
-  /** User-governed delivery between packages. Undeclared events remain emit-capable. */
+  /** User-governed delivery between packages. Ligada por padrão no perfil ThinkIac (Fase 2, #81); desligar só com perfil dev/teste. */
   eventGovernance?: import('./kernel/event-governance').EventGovernanceOptions;
+  /** Perfil ativo: 'thinkiac' (padrão, governança ligada) | 'default' (idem) | 'dev' | 'test' (governança desligada, visível). */
+  profile?: 'thinkiac' | 'default' | 'dev' | 'test';
   /** Git over SSH, stabilized main deploys and on-demand branch previews. */
   repo?: RepoConfig | boolean;
   /** Resolver of Lógos Package dependencies through an npm-compatible registry. */
   logosDependencies?: { registry?: string };
+  /**
+   * LogosType no boot (Fase 0, #81/#82): por padrão o compilador é resolvido
+   * e o boot só falha quando ele faz falta — workspace com fontes `.type`.
+   * Um perfil pode exigir o compilador mesmo sem `.type` no workspace com
+   * `logosType: { required: true }`; nesse caso o boot falha se ele estiver
+   * ausente. Sem `.type` e sem `required`, o boot continua com aviso visível.
+   */
+  logosType?: { required?: boolean };
   cors?: boolean | Record<string, any>;
   /** Extra express middleware run before package routers. */
   middleware?: Function[];
@@ -188,3 +198,4 @@ export interface LogosInstance {
   workspace: string;
   close(): Promise<void>;
 }
+

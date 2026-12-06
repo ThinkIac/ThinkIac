@@ -10,7 +10,9 @@ With delivery governance active, a nested cross-package delivery checks its
 immediate caller and every upstream package caller for the destination and
 operation. A direct receipt never covers delegated delivery. Version 3 package
 receipts bind the delegation chain alongside the existing delivery fields.
-Direct delivery continues to use version 2 receipts. A handler's flow ID is
+Version 1/2 receipts never authorize new deliveries: they remain available
+for consultation and revocation, but a new delivery needs a version 3 receipt
+(or an install-manifest approval or a host grant). A handler's flow ID is
 available for tracing and cannot authorize nested delivery. Delegated approval
 supports once and package scopes. Audit entries contain the host chain and the
 existing payload hash.
@@ -29,14 +31,21 @@ expired invocations. Capability providers apply their own surface permissions.
 
 Uma alteração no manifesto não representa os bytes executados. Enquanto o
 carregador não apresentar a identidade verificável da geração em execução, a
-origem consta como `unverified`. Uma resposta positiva do prompt vale apenas
-para a entrega corrente. As escolhas `flow` e `package` são registradas
-como escopo solicitado no log, e o recibo efetivo tem escopo `once`.
+origem consta como `unverified`. Desde a Fase 2 (#81), uma resposta positiva
+do prompt pode valer para entregas futuras — mas só com recibo v3 amarrado à
+identidade verificável da execução (`executionIdentity`) e ao hash do
+manifesto: origem `unverified` nunca recebe "sempre". Uma escolha
+`package`/`pair` de origem não verificada é registrada com escopo efetivo
+`once`, e o rebaixamento é auditado explicitamente (`requestedScope` +
+`reason: 'unverified-source'`), nunca silencioso. A escolha legada `flow`
+(pré-Fase 2) também vale só para a entrega corrente.
 
-Recibos históricos continuam disponíveis para consulta e revogação, mas não
-autorizam novas entregas. As concessões explícitas do host continuam sendo
-avaliadas pela política configurada. A verificação de conteúdo e o isolamento
-são controles independentes.
+Recibos históricos (v1/v2 e `once`) continuam disponíveis para consulta e
+revogação, mas não autorizam novas entregas. Mudança de manifesto, nova
+geração de execução ou novo par origem→destino invalidam o recibo. As
+concessões explícitas do host continuam sendo avaliadas pela política
+configurada. A verificação de conteúdo e o isolamento são controles
+independentes. Ver [governança de eventos](event-governance.md).
 
 ## Pacotes não confiáveis
 

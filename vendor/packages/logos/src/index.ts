@@ -20,11 +20,62 @@ import { EventBus, matchesEvent } from './kernel/bus';
 import { getErrors, clearErrors } from './kernel/debug-log';
 import { readConfig, saveConfig } from './kernel/config';
 import { scanCache } from './kernel/scan';
-import { validatePackageContract } from './kernel/package-wiring';
+import { validatePackageContract, registerPackageEvents } from './kernel/package-wiring';
+import { addContractToCatalog, getEventCatalog, sealEventCatalog, setEventCatalog } from './kernel/event-envelope';
+import { normalizePackageContract } from './kernel/package-contract';
 import { collectPackageDeclarations, emitPackageDeclarations } from './kernel/declaration-events';
 import { callPackageEvent } from './kernel/package-event-calls';
-export { EventGovernance } from './kernel/event-governance';
-export type { EventApprovalChoice, EventApprovalReceipt, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions } from './kernel/event-governance';
+export { EventGovernance, hashEventManifest } from './kernel/event-governance';
+export type { EventApprovalChoice, EventApprovalPromptRequest, EventApprovalReceipt, EventApprovalRecord, EventApprovalScope, EventDeliveryRequest, EventGovernanceOptions, EventInstallManifest, EventManifestApproval, LegacyEventApprovalChoice } from './kernel/event-governance';
+export { resolveEventGovernanceOptions } from './kernel/governance-profile';
+export type { GovernanceProfileName, ResolvedGovernanceOptions } from './kernel/governance-profile';
+// Envelope canônico de eventos (kernel): formato, builders, validação,
+// emissão dupla, anti-loop e dedupe. O kernel NÃO define eventos de domínio:
+// o catálogo do perfil é montado no boot a partir dos manifestos dos pacotes
+// instalados (ver `EventCatalog` e `docs/events-canonical.md`).
+export {
+  EVENT_ENVELOPE_VERSION,
+  LEGACY_EVENT_NAMES,
+  EventCatalog,
+  EventDedupe,
+  addContractToCatalog,
+  buildCanonicalEvent,
+  buildEventCatalogFromContracts,
+  buildExecutionFailedEvent,
+  canonicalNameForLegacy,
+  catalogEntryFor,
+  createEventCatalog,
+  diffChangedFields,
+  eventAction,
+  fingerprint,
+  getEventCatalog,
+  idempotencyKeyFor,
+  isCanonicalEnvelope,
+  isCanonicalEventName,
+  isCanonicalEventShape,
+  isLegacyEventName,
+  legacyNameForCanonical,
+  matchesChangedFields,
+  newCorrelationId,
+  newEventId,
+  normalizeActor,
+  parseCanonicalEventName,
+  registerContractEvents,
+  registerDomainEvents,
+  resetEventCatalog,
+  sealEventCatalog,
+  setEventCatalog,
+  shouldDeliverToFlow,
+  validateCanonicalEvent,
+  validateManifestEvents,
+} from './kernel/event-envelope';
+export type {
+  CanonicalCatalogEntry,
+  CanonicalEventActor,
+  CanonicalEventActorType,
+  CanonicalEventEnvelope,
+  CanonicalEventValidation,
+} from './kernel/event-envelope';
 import { resolveLogosDependencies } from './kernel/logos-dependencies';
 
 import { installExternalModules, externalApi, discoverExternalRuntimeModules, externalModulePath } from './kernel/external-modules';
@@ -47,6 +98,8 @@ function lazyExport(module: string, name: string): any {
 
 
 import { registerDeclarations } from './kernel/scan';
+import { resolveTypeCompiler, getTypeCompilerInfo, typeCompilerRequired, LOGOSTYPE_PINNED_REVISION } from './kernel/type-source';
+export { resolveTypeCompiler, getTypeCompilerInfo, typeCompilerRequired, LOGOSTYPE_PINNED_REVISION } from './kernel/type-source';
 import { collectStructuralDeclaration } from './kernel/declarative-catalog';
 import type { BootstrapConfig, LogosInstance } from './types';
 
@@ -132,6 +185,25 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
     return closing;
   };
   try {
+    // LogosType é padrão desde a Fase 0 (#81): o compilador é resolvido no
+    // boot, antes de qualquer pacote, sem exigir externalModules nem outra
+    // configuração de linguagem. Se a instalação está incompleta, o boot só
+    // falha aqui quando o compilador faz falta de verdade — workspace com
+    // fontes `.type` ou perfil que exige o compilador (`logosType.required`).
+    // Num workspace só-JS sem `.type`, o boot continua com aviso visível e
+    // só falha se um `.type` for compilado depois (fail-fast condicional).
+    try {
+      resolveTypeCompiler();
+      const typeInfo = getTypeCompilerInfo();
+      container.log(`[logos] LogosType compiler ready (${typeInfo.spec}@${typeInfo.version ?? 'unknown'}, pin ${LOGOSTYPE_PINNED_REVISION.slice(0, 7)}…)`);
+    } catch (error) {
+      if (typeCompilerRequired(container.workspace, config.logosType?.required === true)) throw error;
+      const message = `[logos] LogosType compiler unavailable — continuing without .type support: ` +
+        `no .type files in workspace "${container.workspace}" and the profile does not require the compiler. ` +
+        `${(error as any)?.message ?? error} .type contracts will fail to compile until the compiler is installed.`;
+      container.log(message);
+      console.warn(message);
+    }
     // Installed before the 404 tail; assigned once isolated activation is ready.
     let activatePackage: PackageActivation | null = null;
 
@@ -174,6 +246,20 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
     // Every package can provide and consume declarations, regardless of its location.
     const modulePackages = allPackages.filter(p => container.registry.isModulePackage(p));
     let normalPackages = allPackages;
+    // Catálogo de eventos do perfil (Fase 1, correção do PR #83): o kernel
+    // não define eventos de domínio. O catálogo é montado aqui, antes da
+    // validação dos pacotes, a partir dos `provides.events` (+
+    // `eventSchemas`) dos pacotes instalados neste perfil, e selado após a
+    // fiação (abaixo). Um perfil sem Calendar não tem `calendar:event.*`;
+    // um pacote novo registra os seus sem mudar o kernel. Um manifesto
+    // inválido aqui não derruba o boot: o pacote é negado na fiação.
+    for (const pkg of allPackages) {
+      try {
+        registerPackageEvents(pkg);
+      } catch (err: any) {
+        container.log(`[logos:eventos] "${pkg.folder}": eventos do manifesto ignorados: ${err.message}`);
+      }
+    }
     for (const pkg of allPackages) await registerModulePackage(container, pkg);
 
     const catalog = container.sealModules();
@@ -219,6 +305,10 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
       }
     }
 
+    // O catálogo de eventos do perfil é selado depois da fiação: a partir
+    // daqui, nenhum evento novo entra sem novo boot ou ativação tardia
+    // (que constrói um novo catálogo selado — ver `activatePackage`).
+    sealEventCatalog();
     await container.bus.emit('runtime:packages_wired', { count: normalPackages.length });
 
 
@@ -246,10 +336,17 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
       const activation = (async () => {
         const pkg = container.registry.getPackage(folder);
         container.log(`[stabilizer] ${source} package activation: "${folder}"`);
+        // Ativação tardia: os eventos do pacote novo entram no catálogo com
+        // um novo catálogo selado (o anterior não é mutado). Se a validação
+        // falhar, o catálogo anterior é restaurado no catch.
+        const previousCatalog = getEventCatalog();
+        let catalogSwapped = false;
         try {
           await container.bus.emitStrict('package:activating', { pkg, source });
           container.registry.setState(folder, 'wiring');
           await isolatedRunnerFor(container, pkg);
+          const nextCatalog = addContractToCatalog(normalizePackageContract(pkg).contract, previousCatalog);
+          if (nextCatalog !== previousCatalog) { setEventCatalog(nextCatalog); catalogSwapped = true; }
           const wiring = await validatePackageContract(container, pkg);
           container.services.configureOwner(folder, {
             provides: wiring.contract.contract.provides.services,
@@ -271,6 +368,7 @@ export async function bootstrap(config: BootstrapConfig = {}): Promise<LogosInst
           await container.bus.emit('package:added', { pkg: folder, package: pkg });
           return { ok: true, pkg: folder, activated: true, state: 'active' };
         } catch (err: any) {
+          if (catalogSwapped) setEventCatalog(previousCatalog);
           await stopIsolatedRunner(container, folder, 'wiring_failed');
           container.services.removeOwner(folder);
           container.eventContracts.removeOwner(folder);
@@ -405,6 +503,8 @@ export {
 } from './kernel/authority-context';
 export { PackageContext } from './kernel/package-context';
 export { callPackageEvent, EventPermissionRequiredError } from './kernel/package-event-calls';
+export { eventReachAllowed } from './kernel/event-call-policy';
+export type { EventReachOperation } from './kernel/event-call-policy';
 export { EffectScope, EffectScopeClosedError, EffectScopeRegistry } from './kernel/effects';
 export type {
   EffectAcquire, EffectDisposer, EffectDisposeError, EffectDisposeReport,
@@ -425,7 +525,7 @@ export type {
   ReactiveActivationContext, ReactiveLifecycleSnapshot, ReactivePackageDefinition,
   ReactivePackageState, ReconcileReport,
 } from './kernel/lifecycle';
-export { validatePackageWiring } from './kernel/package-wiring';
+export { validatePackageWiring, registerPackageEvents } from './kernel/package-wiring';
 export { EventContractRegistry, EventSchemaValidationError } from './kernel/event-contracts';
 export type { PackageManifest } from './kernel/manifest';
 export {
@@ -510,3 +610,4 @@ export default bootstrap;
 
 export { formatResourceIdentity, ResourceResolutionError } from './kernel/resource-identity';
 export type { ResourceIdentity, ResourceReference } from './kernel/resource-identity';
+

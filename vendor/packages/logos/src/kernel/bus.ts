@@ -32,7 +32,8 @@ import type {
 import { currentAuthority, runAsPrincipal, runWithEventDelivery, SYSTEM_PRINCIPAL } from './authority-context';
 import type { EventContractRegistry } from './event-contracts';
 import type { EffectScope } from './effects';
-import { eventCallAllowed, EventPermissionRequiredError, type ResolveEventContract } from './event-call-policy';
+import { eventCallAllowed, eventReachAllowed, EventPermissionRequiredError, type ResolveEventContract } from './event-call-policy';
+import { legacyNameForCanonical, validateCanonicalEvent, type CanonicalEventEnvelope, type EventDedupe } from './event-envelope';
 import type { EventGovernance, EventDeliveryRequest } from './event-governance';
 
 export type BusHandler = (payload: any, ctx?: any) => any;
@@ -146,15 +147,57 @@ export class EventBus {
   }
 
   private enforce(operation: EventAuthorityOperation, resource: string, principal = currentAuthority().principal): void {
+    // `$` em deny por padrão: um pacote com lista `$` só alcança o próprio
+    // namespace e os nomes exatos declarados. A negação do `$` é um piso —
+    // nenhuma aprovação da governança de entrega pode superá-la, por isso
+    // ela roda antes do retorno antecipado da governança abaixo.
+    if (principal.kind === 'package') this.enforceDollarList(operation, resource, principal);
     // Event delivery governance supersedes manifest event lists. Packages may
     // always emit/listen; authority is decided for every cross-package edge.
-    if (this.governance?.enabled && principal.kind === 'package') return;
+    // A governança decide a entrega, mas não pode contornar a autoridade
+    // estrita em silêncio (Fase 2, #81): a decisão do manifesto continua
+    // sendo consultada e registrada no relatório de autoridade, para o
+    // chamador e para os chamadores delegados a montante. `check` registra
+    // sem lançar — a entrega segue decidida por
+    // EventGovernance.authorize(); uma negação do manifesto não veta uma
+    // aprovação da governança, e uma aprovação nunca supera a negação de
+    // uma lista `$` ativa (esta já é aplicada antes, em resolveInvocation).
     const access = this.authority ?? currentAuthority().access;
+    if (this.governance?.enabled && principal.kind === 'package') {
+      access?.check({ principal, surface: 'events', operation, resource });
+      if (operation === 'request' || operation === 'publish' || operation === 'transform') {
+        for (const origin of this.delegatedCallers(principal)) {
+          access?.check({ principal: origin, surface: 'events', operation, resource });
+        }
+      }
+      return;
+    }
     access?.enforce({ principal, surface: 'events', operation, resource });
     if (operation !== 'request' && operation !== 'publish' && operation !== 'transform') return;
     for (const origin of this.delegatedCallers(principal)) {
       access?.enforce({ principal: origin, surface: 'events', operation, resource });
     }
+  }
+
+  /**
+   * `$` em deny por padrão para o publicador/assinante direto. Sem contrato
+   * resolvido ou sem lista `$`, nada muda (valem os legados). A checagem
+   * cobre só o principal direto: chamadores delegados a montante seguem a
+   * checagem de grants do manifesto em `enforce` (bypass por delegação é
+   * critério de aceite da Fase 4, não desta).
+   */
+  private enforceDollarList(operation: EventAuthorityOperation, resource: string, principal: AuthorityPrincipal): void {
+    if (operation !== 'publish' && operation !== 'subscribe' && operation !== 'transform' && operation !== 'veto' && operation !== 'request') return;
+    let contract: ReturnType<ResolveEventContract> = null;
+    try {
+      contract = this.resolveEventContract(principal);
+    } catch {
+      return;
+    }
+    if (!contract || contract.eventCalls === null) return;
+    if (eventReachAllowed(contract, resource, operation)) return;
+    this.governance?.auditCallDenial(principal.id, resource);
+    throw new EventPermissionRequiredError(contract.package.name, resource, resource);
   }
 
   private invoke(sub: Subscription, payload: any, ctx: any, event: string, operation: EventDeliveryRequest['operation']): any {
@@ -438,6 +481,37 @@ export class EventBus {
       if (!await this.permits(sub, event, payload, ctx, 'emit')) continue;
       await this.invoke(sub, payload, { ...(ctx ?? {}), event }, event, 'emit');
     }
+  }
+
+  /**
+   * Emissão dupla (transição Fase 1 → Fase 3): o mesmo fato sai primeiro com
+   * o nome legado e o payload plano original, e logo depois com o nome
+   * canônico e o envelope. Nada é renomeado; assinantes antigos continuam
+   * recebendo o payload de antes, e assinantes novos leem o envelope.
+   *
+   * - `legacy` pode ser null (ex.: `flows:execution.failed`, que nasceu
+   *   canônico); quando informado, precisa ser o legado do catálogo para o
+   *   nome canônico do envelope.
+   * - O envelope é validado antes de qualquer emissão; um envelope inválido
+   *   é erro de programação e lança, sem emitir nada.
+   * - `opts.dedupe` é opt-in: com ele, uma reentrega com a mesma
+   *   `idempotencyKey` descarta as duas emissões. Sem ele, cada fato é
+   *   emitido — o dedupe pertence ao consumidor (ver `EventDedupe`).
+   */
+  async emitDual(legacy: string | null, envelope: CanonicalEventEnvelope, legacyPayload?: any, ctx?: any, opts: { dedupe?: EventDedupe } = {}): Promise<void> {
+    const validation = validateCanonicalEvent(envelope);
+    if (!validation.ok) {
+      throw new TypeError(`[bus] envelope canônico inválido para ${envelope?.name ?? '(sem nome)'}: ${validation.errors.join('; ')}`);
+    }
+    if (legacy !== null && legacy !== undefined) {
+      const expected = legacyNameForCanonical(envelope.name);
+      if (expected !== null && expected !== legacy) {
+        throw new TypeError(`[bus] nome legado ${legacy} não corresponde ao evento canônico ${envelope.name} (esperado: ${expected})`);
+      }
+    }
+    if (opts.dedupe && !opts.dedupe.mark(envelope.idempotencyKey)) return;
+    if (legacy !== null && legacy !== undefined) await this.emit(legacy, legacyPayload, ctx);
+    await this.emit(envelope.name, envelope, ctx);
   }
 
   /** Transform pipeline — the contract packages use to change runtime behavior. */

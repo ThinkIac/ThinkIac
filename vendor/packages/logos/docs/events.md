@@ -48,10 +48,29 @@ by default. The host can explicitly set `event: "*"` for a single directed
 package pair and operation. Same-package and kernel deliveries retain their
 existing exemptions.
 
-Without a matching host grant, the bus checks signed receipts and then asks
-the configured approval provider. Package and flow receipts bind event,
-recipient, operation, source and source manifest integrity. Flow receipts also
-bind the flow ID. Version 1 receipts require renewed approval. The audit
-records host grants, receipt reuse, prompt decisions and active call policy
-denials without recording payload contents. An approval cannot override a
-denial from an active `$` list or approve manifest expansion.
+Without a matching host grant, the bus checks signed v3 receipts, then the
+install-time manifest approval, and then asks the configured approval
+provider. The prompt offers exactly four options — deny, approve once,
+approve always for this package, approve always for this pair
+(source→target) — with the pair scope suggested. Receipts bind event,
+recipient, operation, source, execution identity and manifest hash. A
+`package` receipt covers any event for the same source, target and
+operation; a `pair` receipt covers the same event, source, target and
+operation. Version 1 and 2 receipts and `once` receipts never authorize a
+new delivery; they remain available for consultation and revocation. The
+audit records host grants, receipt reuse, prompt decisions and active call
+policy denials without recording payload contents. An approval cannot
+override a denial from an active `$` list or approve manifest expansion.
+Events `logos:*` are the only exception to governance. See
+[event governance](event-governance.md).
+
+## Eventos canônicos (envelope do kernel)
+
+Os eventos de integração entre pacotes (Tasks, Calendar, Flows) usam o
+envelope canônico do kernel — ver [eventos canônicos](events-canonical.md).
+O catálogo do perfil é montado no boot a partir dos manifestos dos pacotes
+instalados (sem pacote, sem evento); a emissão dupla legado +
+canônico sai por `EventBus.emitDual`; com lista `$`, o pacote só alcança o
+próprio namespace e os nomes exatos declarados em `$` ou no manifesto
+(`emits`/`subscribes`), e o kernel valida as assinaturas do manifesto
+contra o catálogo do perfil no boot. Eventos `logos:*` são exceção à governança.
